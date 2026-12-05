@@ -1102,9 +1102,9 @@ def test_usd_for_play_ncaaf_totals_use_tier_stake() -> None:
     assert _usd_for_play(_sized_play(league="CFB"), cfg, ask=0.50) == 25.0
     # Tier B stays on the $10 tier stake.
     assert _usd_for_play(_sized_play(tier="B"), cfg, ask=0.50) == 10.0
-    # NFL totals stay capped at $10 for Tier A/A+.
-    assert _usd_for_play(_sized_play(league="NFL", side="Under", home_away="under"), cfg, ask=0.51) == 10.0
-    assert _usd_for_play(_sized_play(league="NFL", tier="A+"), cfg, ask=0.48) == 10.0
+    # NFL totals use the same A/A+ stake (no special cap).
+    assert _usd_for_play(_sized_play(league="NFL", side="Under", home_away="under"), cfg, ask=0.51) == 25.0
+    assert _usd_for_play(_sized_play(league="NFL", tier="A+"), cfg, ask=0.48) == 25.0
     assert _usd_for_play(_sized_play(league="NFL", tier="B"), cfg, ask=0.50) == 10.0
     # Spreads, moneylines, and other leagues stay on the A/A+ stake.
     assert _usd_for_play(_sized_play(market="spread", side="OSU", home_away="away"), cfg, ask=0.50) == 25.0
@@ -1117,14 +1117,14 @@ def test_usd_for_play_ncaaf_totals_use_tier_stake() -> None:
     assert _usd_for_play(_sized_play(league="NFL"), small, ask=0.50) == 8.0
 
 
-def test_usd_for_play_ncaab_totals_are_five() -> None:
+def test_usd_for_play_ncaab_totals_use_tier_stake() -> None:
     from polymaker.trading.execute import SharpTradeConfig, _usd_for_play
 
     cfg = SharpTradeConfig(usd_tier_a=25.0, usd_tier_b=10.0)
-    assert _usd_for_play(_sized_play(league="NCAAB", tier="A"), cfg, ask=0.52) == 5.0
-    assert _usd_for_play(_sized_play(league="NCAAB", tier="A+"), cfg, ask=0.48) == 5.0
-    assert _usd_for_play(_sized_play(league="NCAAB", tier="B"), cfg, ask=0.50) == 5.0
-    assert _usd_for_play(_sized_play(league="CBB", tier="A"), cfg, ask=0.51) == 5.0
+    assert _usd_for_play(_sized_play(league="NCAAB", tier="A"), cfg, ask=0.52) == 25.0
+    assert _usd_for_play(_sized_play(league="NCAAB", tier="A+"), cfg, ask=0.48) == 25.0
+    assert _usd_for_play(_sized_play(league="NCAAB", tier="B"), cfg, ask=0.50) == 10.0
+    assert _usd_for_play(_sized_play(league="CBB", tier="A"), cfg, ask=0.51) == 25.0
     # Spreads and moneylines stay on the tier stake.
     assert _usd_for_play(
         _sized_play(league="NCAAB", market="spread", side="Duke", home_away="away"),
@@ -1136,14 +1136,14 @@ def test_usd_for_play_ncaab_totals_are_five() -> None:
         cfg,
         ask=0.50,
     ) == 10.0
-    # The flat total stake is not lowered by a smaller tier stake.
+    # Totals follow a smaller configured tier stake.
     small = SharpTradeConfig(usd_tier_a=3.0, usd_tier_b=4.0)
-    assert _usd_for_play(_sized_play(league="NCAAB", tier="A"), small, ask=0.50) == 5.0
-    assert _usd_for_play(_sized_play(league="NCAAB", tier="B"), small, ask=0.50) == 5.0
+    assert _usd_for_play(_sized_play(league="NCAAB", tier="A"), small, ask=0.50) == 3.0
+    assert _usd_for_play(_sized_play(league="NCAAB", tier="B"), small, ask=0.50) == 4.0
 
 
 def test_nhl_price_gates_and_stakes() -> None:
-    from polymaker.trading.execute import SharpTradeConfig, _price_gate, _usd_for_play
+    from polymaker.trading.execute import SharpTradeConfig, _price_gate, _usd_for_play, stake_to_win
 
     cfg = SharpTradeConfig(max_ask=0.60, min_moneyline_ask=0.35, usd_tier_a=25.0, usd_tier_b=10.0)
     assert _price_gate(0.42, None, cfg, market="moneyline", league="NHL") is None
@@ -1173,10 +1173,10 @@ def test_nhl_price_gates_and_stakes() -> None:
         tier="A",
         low_volume_dog_flag=True,
     )
-    assert _usd_for_play(ml, cfg, ask=0.52) == 10.0
+    assert _usd_for_play(ml, cfg, ask=0.52) == 25.0
     assert _usd_for_play(spread, cfg, ask=0.48) == 10.0
-    assert _usd_for_play(total, cfg, ask=0.51) == 10.0
-    assert _usd_for_play(dog, cfg, ask=0.46) == 10.0
+    assert _usd_for_play(total, cfg, ask=0.51) == 25.0
+    assert _usd_for_play(dog, cfg, ask=0.46) == round(stake_to_win(25.0, 0.46), 2)
 
 
 def test_load_sharp_file_dog_flag(tmp_path: Path) -> None:

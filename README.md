@@ -118,15 +118,14 @@ The 30-minute pipeline carries orders between runs in
 reconciles each one:
 
 - Filled: record the fill, `convex.complete`, add to the dedupe log.
-- Game starts within `[maker].cancel_window_minutes` (30): cancel only the
-  unfilled remainder. Whatever filled is kept; nothing filled releases the
-  Convex claim. A failed cancel is kept and retried next run.
-- Otherwise keep holding. Positions are held to resolution; there is no exit order.
+- Otherwise keep holding. Resting GTC/post-only orders stay open through
+  tip-off (`[maker].cancel_window_minutes = 0` disables proximity cancels).
+  Positions are held to resolution; there is no exit order.
 
-New orders are only placed more than 30 minutes before the start, so a signal
-that first appears inside that window is skipped. Every fill is logged with
-price, size, fee, and maker/taker role to `journal/maker_fills.jsonl` and
-stdout (`[fill] ... fee=0.0000 role=maker`); a taker role or a fee above zero
+New orders still require `catalog.pregame_buffer_minutes` (default 5) of
+runway before tip-off. Every fill is logged with price, size, fee, and
+maker/taker role to `journal/maker_fills.jsonl` and stdout
+(`[fill] ... fee=0.0000 role=maker`); a taker role or a fee above zero
 prints `TAKER_FILL` to the sharp log only (Discord is unchanged and still only posts A/A+ sharp cards).
 Knobs live in `[maker]`, `[kalshi_maker_fees]`, and `[sharp]` (`resting_log`,
 `maker_fills_log`) in `config/config.toml`.

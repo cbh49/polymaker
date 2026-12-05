@@ -276,26 +276,165 @@ def _post_candidates(candidates: list[dict[str, Any]]) -> dict[str, Any]:
     return payload
 
 
+# Review / best-bets fields only. Display and scrape-debug keys stay off Convex.
+_CANDIDATE_TRADE_DATA_KEYS = frozenset(
+    {
+        "league",
+        "date",
+        "event_id",
+        "matchup",
+        "market",
+        "side",
+        "home_away",
+        "signal_market",
+        "signal_open",
+        "signal_live",
+        "trade_market",
+        "trade_line",
+        "trade_odds",
+        "trade_home_away",
+        "open",
+        "live",
+        "play_line",
+        "play_odds",
+        "away_team",
+        "home_team",
+        "qualified",
+        "reject_reasons",
+        "game_time_utc",
+        "tier",
+        "composite_gap",
+        "primary_gap",
+        "vsin_gap",
+        "sbd_gap",
+        "sao_gap",
+        "public_bet_pct",
+        "handle_bet_pct",
+        "line_move",
+        "line_moved_toward",
+        "rlm_confirmed",
+        "rlm_source_used",
+        "agreeing_sources",
+        "n_sources_agreeing",
+        "ml_spread_divergence",
+        "sbd_override",
+        "model_confidence",
+        "low_volume_dog_flag",
+        "polymarket_low_liquidity",
+        "exchange_confirmation",
+        "exchange_edge_pct",
+        "exchange_rlm_confirmed",
+        "low_liquidity",
+    }
+)
+_EXCHANGE_CONFIRMATION_KEYS = frozenset(
+    {
+        "exchange_edge_pct",
+        "exchange_rlm_confirmed",
+        "low_liquidity",
+    }
+)
+
+
+def slim_candidate_trade_data(play: dict[str, Any] | None) -> dict[str, Any]:
+    """Keep only review/grading fields for Convex sharpCandidates.tradeData."""
+    if not isinstance(play, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in _CANDIDATE_TRADE_DATA_KEYS:
+        if key not in play:
+            continue
+        value = play[key]
+        if value is None or value == "":
+            continue
+        if key == "exchange_confirmation" and isinstance(value, dict):
+            slim_conf = {
+                inner: value[inner]
+                for inner in _EXCHANGE_CONFIRMATION_KEYS
+                if inner in value and value[inner] is not None and value[inner] != ""
+            }
+            if slim_conf:
+                out[key] = slim_conf
+            continue
+        out[key] = value
+    return out
+
+
+def candidate_worth_posting(row: dict[str, Any]) -> bool:
+    """True for traded rows and gate-approved order skips (not junk drops).
+
+    Order skips rewrite a gate pass as dropped while keeping matchedSystems.
+    Avoid matches also keep matchedSystems — exclude those. Pure review_gate /
+    unqualified / trade_market_skip drops have empty matchedSystems.
+    """
+    decision = str(row.get("decision") or "").strip().lower()
+    if decision == "traded":
+        return True
+    if decision != "dropped":
+        return False
+    matched = row.get("matchedSystems") or []
+    if not matched:
+        return False
+    reasons = {str(item) for item in (row.get("dropReasons") or [])}
+    return "avoid_system" not in reasons
+
+
+def prepare_sharp_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter to review-worthy rows and slim tradeData for Convex only."""
+    prepared: list[dict[str, Any]] = []
+    for row in candidates:
+        if not isinstance(row, dict) or not row.get("candidateKey"):
+            continue
+        if not candidate_worth_posting(row):
+            continue
+        prepared.append(
+            {
+                **row,
+                "tradeData": slim_candidate_trade_data(
+                    row.get("tradeData") if isinstance(row.get("tradeData"), dict) else {}
+                ),
+            }
+        )
+    return prepared
+
+
 def post_sharp_candidates(
     candidates: list[dict[str, Any]],
     *,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Upsert every taken and dropped finder play. Never raises to caller."""
-    rows = [row for row in candidates if isinstance(row, dict) and row.get("candidateKey")]
+    """Upsert traded + order-skipped finder rows (slim tradeData). Never raises."""
+    rows = prepare_sharp_candidates(candidates)
+    skipped = sum(1 for row in candidates if isinstance(row, dict) and row.get("candidateKey")) - len(
+        rows
+    )
     if not rows:
-        print("Convex sharp candidates: none to log.")
-        return {"posted": 0, "reason": "no_candidates"}
+        print(
+            f"Convex sharp candidates: none to log"
+            + (f" ({skipped} drop(s) filtered)." if skipped else ".")
+        )
+        return {"posted": 0, "filtered": skipped, "reason": "no_candidates"}
     if dry_run:
-        print(f"Convex sharp candidates dry-run: {len(rows)} row(s).")
-        return {"posted": 0, "reason": "dry_run", "candidates": rows}
+        print(
+            f"Convex sharp candidates dry-run: {len(rows)} row(s)"
+            + (f", filtered {skipped} drop(s)." if skipped else ".")
+        )
+        return {
+            "posted": 0,
+            "filtered": skipped,
+            "reason": "dry_run",
+            "candidates": rows,
+        }
     try:
         raw = _post_candidates(rows)
     except Exception as exc:  # noqa: BLE001
         print(f"Convex sharp candidates failed: {exc}", flush=True)
-        return {"posted": 0, "reason": "error", "error": str(exc)}
-    print(f"Convex sharp candidates: logged {raw.get('count', len(rows))}.")
-    return {"posted": raw.get("count", len(rows)), **raw}
+        return {"posted": 0, "filtered": skipped, "reason": "error", "error": str(exc)}
+    print(
+        f"Convex sharp candidates: logged {raw.get('count', len(rows))}"
+        + (f", filtered {skipped} drop(s)." if skipped else ".")
+    )
+    return {"posted": raw.get("count", len(rows)), "filtered": skipped, **raw}
 
 
 def post_sharp_plays(

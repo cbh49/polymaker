@@ -184,26 +184,28 @@ async def test_post_only_rejection_is_skipped_and_claim_released(tmp_path: Path,
 
 
 @pytest.mark.asyncio
-async def test_new_orders_are_blocked_inside_the_cancel_window(tmp_path: Path) -> None:
+async def test_new_orders_are_blocked_inside_the_pregame_buffer(tmp_path: Path) -> None:
     class NoBook:
         async def get_book(self, token_id: str):
-            raise AssertionError("must not quote a game inside the window")
+            raise AssertionError("must not quote a game inside the pregame buffer")
 
+    # cancel_window is 0; place gate is max(pregame_buffer=5, 0) = 5 minutes.
     result = await _trade_one(
-        _matched(_start(0.4)),  # 24 minutes out
+        _matched(_start(0.05)),  # 3 minutes out
         NoBook(),  # type: ignore[arg-type]
         _cfg(tmp_path),
         set(),
     )
     assert result.action == "skipped"
-    assert "30-min maker window" in result.detail
+    assert "5-min maker window" in result.detail
 
 
 @pytest.mark.asyncio
-async def test_game_just_outside_the_window_still_places(tmp_path: Path, monkeypatch) -> None:
+async def test_game_outside_the_pregame_buffer_still_places(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(ex, "ConvexTradeClient", FakeConvex)
     gw = FakeGw()
-    result = await _trade_one(_matched(_start(0.6)), gw, _cfg(tmp_path), set())  # type: ignore[arg-type]
+    # Formerly blocked by a 30-min cancel window; with cancel disabled this places.
+    result = await _trade_one(_matched(_start(0.4)), gw, _cfg(tmp_path), set())  # type: ignore[arg-type]
     assert result.action == "resting"
 
 

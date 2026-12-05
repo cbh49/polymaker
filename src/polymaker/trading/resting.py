@@ -39,7 +39,7 @@ from polymaker.trading.maker_fills import (
 
 log = get_logger("trading.resting")
 
-DEFAULT_CANCEL_WINDOW_MINUTES = 30.0
+DEFAULT_CANCEL_WINDOW_MINUTES = 0.0  # 0 = never cancel for proximity to tip-off
 _EPS = 1e-6
 
 
@@ -156,9 +156,13 @@ def in_cancel_window(
 ) -> bool:
     """True when the game starts within `window_minutes` (or already started).
 
-    Exactly at the boundary counts as inside. A missing or unparseable start
-    time fails closed (inside the window) so the order is cancelled.
+    `window_minutes <= 0` means never cancel for proximity (including after
+    tip-off and when start time is missing). Exactly at a positive boundary
+    counts as inside. A missing or unparseable start time fails closed
+    (inside the window) so the order is cancelled when the window is active.
     """
+    if window_minutes <= 0:
+        return False
     start = parse_utc(start_time)
     if start is None:
         return True

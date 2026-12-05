@@ -11,11 +11,14 @@ or worse). League overrides return before that check. Both lists are read
 from the published sharp_trade_review report, then from
 config/sharp_trade_systems.json.
 
-Three league overrides are explicit exceptions, not systems, and they are
-not published into that list. A qualified NCAAB order passes. A qualified
-NCAAF spread passes, and an NCAAF total passes only when its edge is blank
-or under 1.5 and its composite gap is 25 or more. An NBA spread under 1.5
-edge passes on top of the system list. NFL and NHL use the list only.
+League overrides are explicit exceptions, not systems, and they are not
+published into that list. NCAAB is split by market: totals need composite
+gap 15–25, spreads need plus_pp under 40, and moneylines need plus_pp under
+40 and handle under 70. NCAAF spreads need ml_spread_divergence true and
+plus_pp under 40; NCAAF totals still need edge blank/under 1.5 and
+composite gap 25+. An NBA spread under 1.5 edge passes only when handle is
+under 70 and plus_pp under 40 (otherwise systems/avoid still apply). NFL
+and NHL use the list only.
 """
 
 from __future__ import annotations
@@ -373,7 +376,9 @@ def avoid_key_set(systems: Sequence[dict[str, Any] | str]) -> set[str]:
 
 
 # Log labels for the league exceptions. They are not trade_systems keys.
-NCAAB_OVERRIDE = "league_override:NCAAB"
+NCAAB_TOTAL_OVERRIDE = "league_override:NCAAB:total:gap_15_25"
+NCAAB_SPREAD_OVERRIDE = "league_override:NCAAB:spread:plus_lt_40"
+NCAAB_MONEYLINE_OVERRIDE = "league_override:NCAAB:moneyline:plus_lt_40_handle_lt_70"
 NCAAF_SPREAD_OVERRIDE = "league_override:NCAAF:spread"
 NCAAF_TOTAL_OVERRIDE = "league_override:NCAAF:total"
 NBA_SPREAD_LT_EDGE_OVERRIDE = "league_override:NBA:spread_lt_1_5"
@@ -397,6 +402,14 @@ def _keyed_band(keys: Sequence[str], family: str) -> str | None:
     return None
 
 
+def _plus_under_40(keys: Sequence[str]) -> bool:
+    return _keyed_band(keys, "plus_pp") != "ge_40"
+
+
+def _handle_under_70(keys: Sequence[str]) -> bool:
+    return _keyed_band(keys, "handle_pct") != "ge_70"
+
+
 def _league_override(
     snap: dict[str, Any],
     league: str | None,
@@ -407,20 +420,38 @@ def _league_override(
 
     NFL and NHL fall through to system_key_set. Do not add a branch or a
     league key for them, and do not publish these labels as systems.
+    NBA filter failures also return None so systems/avoid can still apply.
+    NCAAF spread and NCAAB filter failures hard-drop.
     """
     name = _canonical_league(str(snap.get("league") or league or ""))
     market = str(snap.get("market") or "").strip().lower()
     if name == "NCAAB":
-        return "traded", [NCAAB_OVERRIDE]
+        if market == "total":
+            if _keyed_band(keys, "composite_gap") == "15_to_25":
+                return "traded", [NCAAB_TOTAL_OVERRIDE]
+            return "dropped", []
+        if market == "spread":
+            if _plus_under_40(keys):
+                return "traded", [NCAAB_SPREAD_OVERRIDE]
+            return "dropped", []
+        if market == "moneyline":
+            if _plus_under_40(keys) and _handle_under_70(keys):
+                return "traded", [NCAAB_MONEYLINE_OVERRIDE]
+            return "dropped", []
+        return "dropped", []
     if name == "NCAAF":
         if market == "spread":
-            return "traded", [NCAAF_SPREAD_OVERRIDE]
+            if _keyed_band(keys, "ml_spread_divergence") == "true" and _plus_under_40(keys):
+                return "traded", [NCAAF_SPREAD_OVERRIDE]
+            return "dropped", []
         edge = _keyed_band(keys, "exchange_edge")
         gap = _keyed_band(keys, "composite_gap")
         if market == "total" and edge in {None, "lt_1_5"} and gap in _NCAAF_TOTAL_GAPS:
             return "traded", [NCAAF_TOTAL_OVERRIDE]
         return "dropped", []
     if name == "NBA" and market == "spread" and _keyed_band(keys, "exchange_edge") == "lt_1_5":
+        if not (_handle_under_70(keys) and _plus_under_40(keys)):
+            return None
         systems = list(matched)
         if NBA_SPREAD_LT_EDGE_OVERRIDE not in systems:
             systems.append(NBA_SPREAD_LT_EDGE_OVERRIDE)
@@ -532,7 +563,11 @@ def split_slate(
     logged_at: int,
     avoid: Sequence[dict[str, Any] | str] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Tradable slate for alerts, plus one Convex row for every finder play."""
+    """Tradable slate for alerts, plus candidate rows for every finder play.
+
+    Local rows still cover every play for gate accounting. Convex posting
+    filters to traded + order-skips via ``post_sharp_candidates``.
+    """
     league = str(output.get("league") or "")
     slate_date = output.get("date")
     tradable: list[dict[str, Any]] = []

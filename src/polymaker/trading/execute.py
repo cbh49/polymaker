@@ -37,7 +37,7 @@ from polymaker.trading.sharp import SharpPlay, load_sharp_plays, qualifying_trad
 class SharpTradeConfig:
     """Runtime knobs for sharp auto-buys (overridable via CLI)."""
 
-    usd_tier_a: float = 25.0  # A/A+ stake; NFL totals and NHL are $10; NCAAB totals are $5
+    usd_tier_a: float = 25.0  # A/A+ stake; to-win target when low_volume_dog_flag
     usd_tier_b: float = 10.0
     min_tier: str = "B"  # A = Tier A only; B = A+B
     markets: frozenset[str] = frozenset({"moneyline", "spread", "total"})
@@ -55,7 +55,7 @@ class SharpTradeConfig:
     max_ask_slippage: float = 0.01
     # Maker mode: rest `maker_offset` below the best ask; cancel inside the window.
     maker_offset: float = 0.01
-    cancel_window_minutes: float = 30.0
+    cancel_window_minutes: float = 0.0  # 0 = never cancel resting orders for proximity
     post_only: bool = True
     kalshi_fees: KalshiMakerFeeConfig = field(default_factory=KalshiMakerFeeConfig)
 
@@ -837,13 +837,6 @@ def _is_pre_game_play(
     return is_pre_game({"startTime": start}, buffer_minutes)
 
 
-# NFL game totals (Over/Under) stake this much even at Tier A/A+.
-# NCAAF totals use the normal tier stake ($25 at A/A+).
-NFL_TOTAL_USD = 10.0
-# NCAAB game totals stake this much at every tier.
-NCAAB_TOTAL_USD = 5.0
-# NHL stakes are a flat $10 for every tier and market.
-NHL_USD = 10.0
 # NHL moneyline skips below this. 0.42 still trades.
 NHL_MIN_MONEYLINE_ASK = 0.42
 # NHL spread skips below this. 0.45 still trades.
@@ -865,26 +858,6 @@ def _usd_for_tier(tier: str, cfg: SharpTradeConfig) -> float:
     if tier.upper() in {"A+", "A"}:
         return float(cfg.usd_tier_a)
     return float(cfg.usd_tier_b)
-
-
-def _nfl_total_cap(play: SharpPlay, base: float) -> float:
-    """A/A+ Over/Under in the NFL stakes $10. NCAAF uses the tier stake."""
-    if str(play.market or "").strip().lower() != "total":
-        return base
-    if _normalized_league(play.league) != "NFL":
-        return base
-    if str(play.tier or "").strip().upper() not in {"A+", "A"}:
-        return base
-    return min(base, NFL_TOTAL_USD)
-
-
-def _ncaab_total_stake(play: SharpPlay, base: float) -> float:
-    """NCAAB Over/Under stakes $5 at every tier."""
-    if str(play.market or "").strip().lower() != "total":
-        return base
-    if _normalized_league(play.league) != "NCAAB":
-        return base
-    return NCAAB_TOTAL_USD
 
 
 def _american_to_prob(odds: float) -> float | None:
@@ -923,25 +896,13 @@ def stake_to_win(target_profit: float, price: float) -> float:
     return target_profit * price / (1.0 - price)
 
 
-def _nhl_stake(play: SharpPlay) -> float | None:
-    """Flat $10 NHL stake. None for every other league."""
-    if _normalized_league(play.league) != "NHL":
-        return None
-    return NHL_USD
-
-
 def _usd_for_play(play: SharpPlay, cfg: SharpTradeConfig, ask: float | None) -> float:
     """Tier stake, or to-win that amount when `low_volume_dog_flag` is set.
 
-    NFL totals cap Tier A/A+ at $10. NCAAF totals use the tier stake.
-    NCAAB totals are a flat $5 at every tier. NHL is a flat $10 on every
-    market and tier, with no long-dog to-win shrink. Other leagues keep the
-    configured tier stake.
+    Every league/market uses the configured tier stake (A/A+ $25, B $10 by
+    default). Long dogs flagged `low_volume_dog_flag` size to win that amount.
     """
-    nhl = _nhl_stake(play)
-    if nhl is not None:
-        return nhl
-    base = _ncaab_total_stake(play, _nfl_total_cap(play, _usd_for_tier(play.tier, cfg)))
+    base = _usd_for_tier(play.tier, cfg)
     if not play.low_volume_dog_flag:
         return base
     price = _dog_price(ask, play)

@@ -63,6 +63,7 @@ def _play(**extra: object) -> dict:
         "play_line": 3.5,
         "play_odds": -110,
         "line_moved_toward": "away",
+        "ml_spread_divergence": True,
     }
     base.update(extra)
     return base
@@ -343,6 +344,7 @@ def test_ncaaf_blank_edge_spread_bypasses_the_review_gate() -> None:
     play = _play(exchange_confirmation={"exchange_edge_pct": ""}, composite_gap=20)
     keys = signal_keys(play)
     assert not any(key.startswith("exchange_edge:") for key in keys)
+    assert "ml_spread_divergence:true" in keys
     verdict = classify_play(play, [], league="NCAAF")
     assert verdict["decision"] == "traded"
     assert verdict["matched_systems"] == ["league_override:NCAAF:spread"]
@@ -356,6 +358,20 @@ def test_ncaaf_blank_edge_spread_bypasses_the_review_gate() -> None:
     assert rows[0]["matchedSystems"] == ["league_override:NCAAF:spread"]
     sharp = _sharp(play, league="NCAAF")
     assert filter_sharp_plays([sharp], []) == [sharp]
+
+
+def test_ncaaf_spread_override_requires_divergence_and_plus_under_40() -> None:
+    missing = _play(ml_spread_divergence=None)
+    assert not any(key.startswith("ml_spread_divergence:") for key in signal_keys(missing))
+    assert classify_play(missing, [], league="NCAAF")["decision"] == "dropped"
+
+    false_div = _play(ml_spread_divergence=False)
+    assert "ml_spread_divergence:false" in signal_keys(false_div)
+    assert classify_play(false_div, [EDGE], league="NCAAF")["decision"] == "dropped"
+
+    hot_plus = _play(handle_bet_pct=70, public_bet_pct=20)
+    assert "plus_pp:ge_40" in signal_keys(hot_plus)
+    assert classify_play(hot_plus, [], league="NCAAF")["decision"] == "dropped"
 
 
 def test_ncaaf_total_and_moneyline_do_not_fall_through_to_edge() -> None:
@@ -409,6 +425,19 @@ def test_nba_spread_under_1_5_edge_is_added_without_touching_totals() -> None:
     assert "league_override:NBA:spread_lt_1_5" not in hot["matched_systems"]
 
 
+def test_nba_spread_lt_1_5_falls_through_when_handle_or_plus_is_hot() -> None:
+    handle_hot = _with_edge(1.0, league="NBA", handle_bet_pct=75, public_bet_pct=40)
+    assert "handle_pct:ge_70" in signal_keys(handle_hot)
+    assert "exchange_edge:lt_1_5" in signal_keys(handle_hot)
+    # Filter fail returns None so systems/avoid still apply; no EDGE match here.
+    assert classify_play(handle_hot, [EDGE], league="NBA")["decision"] == "dropped"
+    assert classify_play(handle_hot, [], league="NBA")["decision"] == "dropped"
+
+    plus_hot = _with_edge(1.0, league="NBA", handle_bet_pct=70, public_bet_pct=20)
+    assert "plus_pp:ge_40" in signal_keys(plus_hot)
+    assert classify_play(plus_hot, [EDGE], league="NBA")["decision"] == "dropped"
+
+
 def test_nfl_edge_gate_does_not_inherit_the_nba_spread_override() -> None:
     hot = _with_edge(4.0, league="NFL")
     verdict = classify_play(hot, [EDGE], league="NFL")
@@ -422,22 +451,64 @@ def test_nfl_edge_gate_does_not_inherit_the_nba_spread_override() -> None:
     assert dropped["drop_reasons"] == ["review_gate"]
 
 
-def test_qualified_ncaab_bypasses_the_review_gate() -> None:
-    play = _play(league="NCAAB", event_id="duke-unc")
-    assert not any(key.startswith("exchange_edge:") for key in signal_keys(play, league="NCAAB"))
-    verdict = classify_play(play, [], league="NCAAB")
+def test_ncaab_override_is_split_by_market() -> None:
+    spread = _play(league="NCAAB", event_id="duke-unc")
+    assert "plus_pp:25_to_40" in signal_keys(spread, league="NCAAB")
+    verdict = classify_play(spread, [], league="NCAAB")
     assert verdict["decision"] == "traded"
-    assert verdict["matched_systems"] == ["league_override:NCAAB"]
+    assert verdict["matched_systems"] == ["league_override:NCAAB:spread:plus_lt_40"]
     tradable, rows = split_slate(
-        {"league": "NCAAB", "date": "2026-11-03", "plays": [play]},
+        {"league": "NCAAB", "date": "2026-11-03", "plays": [spread]},
         [],
         logged_at=1,
     )
-    assert tradable["plays"] == [play]
-    assert rows[0]["decision"] == "traded"
-    assert rows[0]["matchedSystems"] == ["league_override:NCAAB"]
-    sharp = _sharp(play, league="NCAAB")
-    assert filter_sharp_plays([sharp], []) == [sharp]
+    assert tradable["plays"] == [spread]
+    assert rows[0]["matchedSystems"] == ["league_override:NCAAB:spread:plus_lt_40"]
+    assert filter_sharp_plays([_sharp(spread, league="NCAAB")], []) == [_sharp(spread, league="NCAAB")]
+
+    total = _play(
+        league="NCAAB",
+        event_id="duke-unc-tot",
+        market="total",
+        side="Over",
+        home_away="over",
+        composite_gap=20,
+    )
+    assert classify_play(total, [], league="NCAAB")["matched_systems"] == [
+        "league_override:NCAAB:total:gap_15_25"
+    ]
+    wide_total = _play(
+        league="NCAAB",
+        market="total",
+        side="Over",
+        home_away="over",
+        composite_gap=30,
+    )
+    assert classify_play(wide_total, [], league="NCAAB")["decision"] == "dropped"
+
+    moneyline = _play(
+        league="NCAAB",
+        market="moneyline",
+        live=150,
+        play_line=150,
+        play_odds=150,
+    )
+    assert classify_play(moneyline, [], league="NCAAB")["matched_systems"] == [
+        "league_override:NCAAB:moneyline:plus_lt_40_handle_lt_70"
+    ]
+
+    hot_plus_spread = _play(league="NCAAB", handle_bet_pct=70, public_bet_pct=20)
+    assert classify_play(hot_plus_spread, [], league="NCAAB")["decision"] == "dropped"
+    hot_handle_ml = _play(
+        league="NCAAB",
+        market="moneyline",
+        live=150,
+        play_line=150,
+        play_odds=150,
+        handle_bet_pct=75,
+        public_bet_pct=40,
+    )
+    assert classify_play(hot_handle_ml, [], league="NCAAB")["decision"] == "dropped"
 
     rejected = _play(league="NCAAB", qualified=False, reject_reasons=["rlm"])
     assert classify_play(rejected, [], league="NCAAB")["drop_reasons"] == ["rlm"]
@@ -523,4 +594,4 @@ def test_league_override_ignores_an_avoid_key() -> None:
     ]
     verdict = classify_play(play, [], league="NCAAB", avoid=avoid)
     assert verdict["decision"] == "traded"
-    assert verdict["matched_systems"] == ["league_override:NCAAB"]
+    assert verdict["matched_systems"] == ["league_override:NCAAB:spread:plus_lt_40"]

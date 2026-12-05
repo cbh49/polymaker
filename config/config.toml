@@ -42,7 +42,7 @@ ncaab_path = "data-aggregation/output/ncaab_sharp_money.json"
 nba_path = "data-aggregation/output/nba_sharp_money.json"
 nhl_path = "data-aggregation/output/nhl_sharp_money.json"
 nfl_path = "data-aggregation/output/nfl_sharp_money.json"
-usd_tier_a = 25.0               # USDC stake for Tier A/A+ (NFL totals use $10; NCAAF totals use this stake; NCAAB totals are a flat $5; to-win target for +200 ML dogs)
+usd_tier_a = 25.0               # USDC stake for Tier A/A+ (every league/market; to-win target for +200 ML dogs)
 usd_tier_b = 10.0               # USDC stake for Tier B (same: to-win target when low_volume_dog_flag)
 min_tier = "B"                  # "A" = Tier A only; "B" = A+B
 markets = ["moneyline", "spread", "total"]
@@ -59,7 +59,7 @@ maker_fills_log = "journal/maker_fills.jsonl" # one row per fill: price, size, f
 [maker]
 # Sharp buys are resting post-only GTC limits, never market/IOC orders.
 offset = 0.01                   # rest this many dollars below the best ask (51c ask -> 50c bid)
-cancel_window_minutes = 30      # cancel the unfilled remainder once the game is this close
+cancel_window_minutes = 0       # 0 = never cancel resting orders for proximity to tip-off
 post_only = true                # reject instead of crossing the spread
 
 [kalshi_maker_fees]

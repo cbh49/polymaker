@@ -82,10 +82,11 @@ class FakeConvex:
         self.released.append(key)
 
 
-def _cfg(tmp_path: Path) -> ReconcileConfig:
+def _cfg(tmp_path: Path, *, cancel_window_minutes: float = 0.0) -> ReconcileConfig:
     return ReconcileConfig(
         filled_log=str(tmp_path / "sharp_trades.jsonl"),
         maker_fills_log=str(tmp_path / "maker_fills.jsonl"),
+        cancel_window_minutes=cancel_window_minutes,
     )
 
 
@@ -114,6 +115,14 @@ def test_cancel_window_matches_the_spec_example() -> None:
     assert in_cancel_window(start, 30, now=datetime(2026, 11, 25, 16, 0, tzinfo=UTC))  # exactly 30
     assert not in_cancel_window(start, 30, now=datetime(2026, 11, 25, 15, 59, 59, tzinfo=UTC))
     assert in_cancel_window(start, 30, now=datetime(2026, 11, 25, 16, 45, tzinfo=UTC))  # started
+
+
+def test_zero_cancel_window_never_cancels_for_proximity() -> None:
+    start = _iso(datetime(2026, 11, 25, 16, 30, tzinfo=UTC))
+    assert not in_cancel_window(start, 0, now=datetime(2026, 11, 25, 16, 15, tzinfo=UTC))
+    assert not in_cancel_window(start, 0, now=datetime(2026, 11, 25, 16, 45, tzinfo=UTC))
+    assert not in_cancel_window(None, 0, now=NOW)
+    assert not in_cancel_window("not a time", 0, now=NOW)
 
 
 def test_missing_or_bad_start_fails_closed() -> None:
@@ -155,13 +164,29 @@ async def test_unfilled_order_is_held_outside_the_window(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
-async def test_unfilled_order_is_cancelled_inside_the_window(tmp_path: Path) -> None:
+async def test_unfilled_order_is_held_inside_the_old_window_when_cancel_disabled(tmp_path: Path) -> None:
     book = RestingBook(tmp_path / "r.json")
     book.add(_order())
     gw = FakeGateway({"0xorder1": _live()})
     convex = FakeConvex()
     later = NOW + timedelta(minutes=30)  # "4:15", game at 4:30
     res = await reconcile_resting_orders(book, _cfg(tmp_path), gateway=gw, convex=convex, now=later)
+    assert [r.action for r in res] == ["held"]
+    assert gw.cancelled == []
+    assert convex.released == [] and convex.completed == []
+    assert len(book.load()) == 1
+
+
+@pytest.mark.asyncio
+async def test_unfilled_order_is_cancelled_when_cancel_window_is_active(tmp_path: Path) -> None:
+    book = RestingBook(tmp_path / "r.json")
+    book.add(_order())
+    gw = FakeGateway({"0xorder1": _live()})
+    convex = FakeConvex()
+    later = NOW + timedelta(minutes=30)  # "4:15", game at 4:30
+    res = await reconcile_resting_orders(
+        book, _cfg(tmp_path, cancel_window_minutes=30), gateway=gw, convex=convex, now=later
+    )
     assert [r.action for r in res] == ["cancelled"]
     assert gw.cancelled == ["0xorder1"]
     assert convex.released == ["sharp|NBA|2026-11-25|LAL|DEN|moneyline|DEN", "slug|den"]
@@ -207,7 +232,9 @@ async def test_partial_fill_only_cancels_unfilled_remainder(tmp_path: Path) -> N
     )
     convex = FakeConvex()
     later = NOW + timedelta(minutes=30)
-    res = await reconcile_resting_orders(book, _cfg(tmp_path), gateway=gw, convex=convex, now=later)
+    res = await reconcile_resting_orders(
+        book, _cfg(tmp_path, cancel_window_minutes=30), gateway=gw, convex=convex, now=later
+    )
     assert [r.action for r in res] == ["partial"]
     assert gw.cancelled == ["0xorder1"]
     _key, payload, kw = convex.completed[0]
@@ -245,14 +272,15 @@ async def test_cancel_failure_keeps_the_record_and_retries(tmp_path: Path) -> No
     gw.cancel_ok = False
     convex = FakeConvex()
     later = NOW + timedelta(minutes=30)
-    res = await reconcile_resting_orders(book, _cfg(tmp_path), gateway=gw, convex=convex, now=later)
+    cfg = _cfg(tmp_path, cancel_window_minutes=30)
+    res = await reconcile_resting_orders(book, cfg, gateway=gw, convex=convex, now=later)
     assert res[0].action == "cancel_failed"
     assert convex.released == [] and convex.completed == []
     kept = book.load()
     assert len(kept) == 1 and "cancel failed" in (kept[0].last_error or "")
 
     gw.cancel_ok = True  # next run succeeds
-    res = await reconcile_resting_orders(book, _cfg(tmp_path), gateway=gw, convex=convex, now=later)
+    res = await reconcile_resting_orders(book, cfg, gateway=gw, convex=convex, now=later)
     assert res[0].action == "cancelled"
     assert book.load() == []
 
@@ -275,18 +303,37 @@ async def test_unreadable_state_is_held_outside_window_and_cancelled_inside(tmp_
     gw2.cancel_order = _cancel  # type: ignore[method-assign]
     later = NOW + timedelta(minutes=40)
     res = await reconcile_resting_orders(
-        book, _cfg(tmp_path), gateway=gw2, convex=FakeConvex(), now=later
+        book,
+        _cfg(tmp_path, cancel_window_minutes=30),
+        gateway=gw2,
+        convex=FakeConvex(),
+        now=later,
     )
     assert gw2.cancelled == ["0xorder1"]  # still attempts a cancel when unsure
     assert res[0].action == "cancelled"
 
 
 @pytest.mark.asyncio
-async def test_started_game_with_no_start_time_is_cancelled(tmp_path: Path) -> None:
+async def test_missing_start_time_is_held_when_cancel_disabled(tmp_path: Path) -> None:
     book = RestingBook(tmp_path / "r.json")
     book.add(_order(start_time=None))
     gw = FakeGateway({"0xorder1": _live()})
     res = await reconcile_resting_orders(book, _cfg(tmp_path), gateway=gw, convex=FakeConvex(), now=NOW)
+    assert res[0].action == "held" and gw.cancelled == []
+
+
+@pytest.mark.asyncio
+async def test_started_game_with_no_start_time_is_cancelled_when_window_active(tmp_path: Path) -> None:
+    book = RestingBook(tmp_path / "r.json")
+    book.add(_order(start_time=None))
+    gw = FakeGateway({"0xorder1": _live()})
+    res = await reconcile_resting_orders(
+        book,
+        _cfg(tmp_path, cancel_window_minutes=30),
+        gateway=gw,
+        convex=FakeConvex(),
+        now=NOW,
+    )
     assert res[0].action == "cancelled" and gw.cancelled == ["0xorder1"]
 
 
@@ -295,8 +342,12 @@ async def test_dry_run_reports_without_touching_anything(tmp_path: Path) -> None
     book = RestingBook(tmp_path / "r.json")
     book.add(_order(start_time=_iso(NOW + timedelta(minutes=10))))
     res = await reconcile_resting_orders(book, _cfg(tmp_path), now=NOW, dry_run=True)
-    assert res[0].action == "would_cancel"
+    assert res[0].action == "held"
     assert len(book.load()) == 1
+    would = await reconcile_resting_orders(
+        book, _cfg(tmp_path, cancel_window_minutes=30), now=NOW, dry_run=True
+    )
+    assert would[0].action == "would_cancel"
 
 
 @pytest.mark.asyncio
@@ -312,7 +363,13 @@ async def test_one_failing_order_does_not_strand_the_rest(tmp_path: Path) -> Non
     book.add(_order(order_id="good", canonical="k-good"))
     gw = Boom({"good": _live()})
     later = NOW + timedelta(minutes=40)
-    res = await reconcile_resting_orders(book, _cfg(tmp_path), gateway=gw, convex=FakeConvex(), now=later)
+    res = await reconcile_resting_orders(
+        book,
+        _cfg(tmp_path, cancel_window_minutes=30),
+        gateway=gw,
+        convex=FakeConvex(),
+        now=later,
+    )
     assert sorted(r.action for r in res) == ["cancelled", "error"]
     assert [o.order_id for o in book.load()] == ["bad"]
 
@@ -362,7 +419,11 @@ async def test_kalshi_partial_cancel_uses_remaining_and_logs_maker_fee(tmp_path:
     convex = FakeConvex()
     later = NOW + timedelta(minutes=30)
     res = await reconcile_resting_orders(
-        book, _cfg(tmp_path), kalshi_client=client, convex=convex, now=later
+        book,
+        _cfg(tmp_path, cancel_window_minutes=30),
+        kalshi_client=client,
+        convex=convex,
+        now=later,
     )
     assert [r.action for r in res] == ["partial"]
     assert client.cancelled == [("k1", "KXNBAGAME-26NOV25LALDEN-DEN")]
