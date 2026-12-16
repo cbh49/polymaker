@@ -31,6 +31,15 @@ aws ssm put-parameter --region $REGION --name /polymaker/X_EV_POSTS --type Secur
 
 `DISCORD_SHARP_WEBHOOK_URL` posts Tier A / A+ sharp-money cards from the 30-minute `sharp` container (`scripts/run_sharp_pipeline.py`). The sent-play cache lives on the host volume `/var/lib/polymaker/output/.discord_sent.json` so reruns do not spam. Omit the parameter to skip Discord.
 
+`DISCORD_SHARP_<LEAGUE>_WEBHOOK_URL` (`NBA`, `NFL`, `NCAAB`, `NHL`, `NCAAF`) adds a per-league channel. Every A/A+ play is still posted to the main channel above, and is also posted on its own, one message per play, to its league's channel. Each channel dedupes separately in the same cache file. Unset leagues post only to the main channel.
+
+```bash
+read -rs -p "NBA webhook: " v; echo
+aws ssm put-parameter --region eu-west-1 --name /polymaker/DISCORD_SHARP_NBA_WEBHOOK_URL --type SecureString --overwrite --value "$v"
+# repeat for NFL, NCAAB, NHL, NCAAF, then on the instance append each as NAME=value
+# to /etc/polymaker.env. The next 30-minute sharp run picks them up; no restart needed.
+```
+
 `DISCORD_EV_WEBHOOK_URL` posts sportsbook +EV cards (fee-free edge ≥ 5 points vs consensus) from the NFL EV container, with a PNG attached. `X_EV_POSTS` tweets the same graphic using the existing X keys; unset posts whenever those keys are present, `0` disables tweets. Dedup cache: `/var/lib/polymaker/ev/.ev_alerts_sent.json`. Never put webhook URLs in git.
 
 On an **existing** instance (user-data does not re-run), after putting the parameters:

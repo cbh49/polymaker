@@ -13,6 +13,8 @@ if str(_AGG) not in sys.path:
 from discord_sharp_alerts import (  # noqa: E402
     alert_plays,
     build_embed,
+    league_play_key,
+    league_webhook_url_from_env,
     pct_bar,
     play_key,
     post_sharp_alerts,
@@ -233,3 +235,88 @@ def test_skips_plays_after_kickoff(tmp_path: Path) -> None:
     blob = json.dumps(posted[0]["embeds"])
     assert "Later +3" in blob
     assert "Started +3" not in blob
+
+
+_MAIN = "https://discord.com/api/webhooks/1/main"
+_NBA = "https://discord.com/api/webhooks/2/nba"
+
+
+def _no_delay(monkeypatch) -> None:
+    import discord_sharp_alerts
+
+    monkeypatch.setattr(discord_sharp_alerts, "LEAGUE_POST_DELAY", 0)
+
+
+def test_league_channel_gets_each_play_alongside_main(tmp_path: Path, monkeypatch) -> None:
+    _no_delay(monkeypatch)
+    sent: list[tuple[str, dict]] = []
+
+    def capture(url: str, payload: dict) -> _Resp:
+        sent.append((url, payload))
+        return _Resp()
+
+    output = {
+        "league": "NBA",
+        "config": {"primary_source": "draftkings"},
+        "plays": [_purdue_play(event_id="1"), _purdue_play(event_id="2", side="OTHER")],
+    }
+    result = post_sharp_alerts(
+        output,
+        webhook_url=_MAIN,
+        league_url=_NBA,
+        cache_path=tmp_path / ".discord_sent.json",
+        post_fn=capture,
+    )
+    main = [p for u, p in sent if u == _MAIN]
+    league = [p for u, p in sent if u == _NBA]
+    assert result["posted"] == 2 and result["league_posted"] == 2
+    assert len(main) == 1 and len(main[0]["embeds"]) == 2  # batched, as before
+    assert len(league) == 2 and all(len(p["embeds"]) == 1 for p in league)  # one per play
+
+
+def test_league_channel_dedupes_apart_from_main(tmp_path: Path, monkeypatch) -> None:
+    _no_delay(monkeypatch)
+    cache = tmp_path / ".discord_sent.json"
+    sent: list[str] = []
+
+    def capture(url: str, _payload: dict) -> _Resp:
+        sent.append(url)
+        return _Resp()
+
+    output = {"league": "NFL", "config": {}, "plays": [_purdue_play()]}
+    # The league channel is added after the main one already posted.
+    post_sharp_alerts(output, webhook_url=_MAIN, league_url=None, cache_path=cache, post_fn=capture)
+    sent.clear()
+    again = post_sharp_alerts(output, webhook_url=_MAIN, league_url=_NBA, cache_path=cache, post_fn=capture)
+    assert sent == [_NBA]
+    assert again["posted"] == 0 and again["league_posted"] == 1
+    sent.clear()
+    post_sharp_alerts(output, webhook_url=_MAIN, league_url=_NBA, cache_path=cache, post_fn=capture)
+    assert sent == []
+
+
+def test_league_channel_failure_does_not_block_main(tmp_path: Path, monkeypatch) -> None:
+    _no_delay(monkeypatch)
+
+    class _Bad:
+        status_code = 404
+        text = "Unknown Webhook"
+
+    def sender(url: str, _payload: dict):
+        return _Bad() if url == _NBA else _Resp()
+
+    cache = tmp_path / ".discord_sent.json"
+    output = {"league": "NBA", "config": {}, "plays": [_purdue_play()]}
+    result = post_sharp_alerts(output, webhook_url=_MAIN, league_url=_NBA, cache_path=cache, post_fn=sender)
+    assert result["posted"] == 1 and result["league_posted"] == 0
+    # The league play stays unsent, so the next run retries it.
+    assert league_play_key(play_key(_purdue_play(), "NBA")) not in cache.read_text(encoding="utf-8")
+
+
+def test_league_webhook_env_lookup(monkeypatch) -> None:
+    monkeypatch.setenv("DISCORD_SHARP_NBA_WEBHOOK_URL", _NBA)
+    monkeypatch.setenv("DISCORD_SHARP_NHL_WEBHOOK_URL", "not-a-webhook")
+    assert league_webhook_url_from_env("nba") == _NBA
+    assert league_webhook_url_from_env("NHL") is None
+    assert league_webhook_url_from_env("NCAAF") is None
+    assert league_webhook_url_from_env("") is None

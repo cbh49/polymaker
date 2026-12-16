@@ -6,12 +6,20 @@ webhook, network errors, and Discord 4xx never fail the finder.
 
   DISCORD_SHARP_WEBHOOK_URL   preferred
   DISCORD_WEBHOOK_URL         fallback
+
+Optional per-league channels. Each A/A+ play is also posted on its own there,
+in addition to the main channel above:
+
+  DISCORD_SHARP_NBA_WEBHOOK_URL    DISCORD_SHARP_NFL_WEBHOOK_URL
+  DISCORD_SHARP_NCAAB_WEBHOOK_URL  DISCORD_SHARP_NHL_WEBHOOK_URL
+  DISCORD_SHARP_NCAAF_WEBHOOK_URL
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +38,9 @@ PAGE_TZ = ZoneInfo("America/Los_Angeles")
 KICKOFF_TZ = ZoneInfo("America/New_York")
 
 WEBHOOK_ENV = ("DISCORD_SHARP_WEBHOOK_URL", "DISCORD_WEBHOOK_URL")
+LEAGUE_WEBHOOK_ENV = "DISCORD_SHARP_{league}_WEBHOOK_URL"
+LEAGUE_POST_DELAY = 0.6  # Discord allows about 5 webhook posts per 2 seconds
+_FROM_ENV: Any = object()
 ALERT_TIERS = frozenset({"A", "A+"})
 EMBEDS_PER_MESSAGE = 10
 COLOR_A_PLUS = 0xF5C518
@@ -55,6 +66,21 @@ def webhook_url_from_env() -> str | None:
         if raw and "discord.com/api/webhooks/" in raw:
             return raw
     return None
+
+
+def league_webhook_url_from_env(league: str | None) -> str | None:
+    """Per-league channel, e.g. DISCORD_SHARP_NBA_WEBHOOK_URL. None when unset."""
+    name = re.sub(r"[^A-Z0-9]", "", str(league or "").upper())
+    if not name:
+        return None
+    _load_env()
+    raw = (os.environ.get(LEAGUE_WEBHOOK_ENV.format(league=name)) or "").strip()
+    return raw if raw and "discord.com/api/webhooks/" in raw else None
+
+
+def league_play_key(key: str) -> str:
+    """Sent-cache key for the league channel, kept apart from the main channel's."""
+    return f"league|{key}"
 
 
 def _as_float(value: Any) -> float | None:
@@ -497,10 +523,82 @@ def _default_post(url: str, payload: dict[str, Any]) -> Any:
     return resp
 
 
+def _post_batches(
+    sender: PostFn,
+    url: str,
+    fresh: list[dict[str, Any]],
+    embeds: list[dict[str, Any]],
+    league: str,
+    cache: SentCache,
+) -> tuple[int, str]:
+    """Post embeds to the main sharp-money channel, ten per message."""
+    posted = 0
+    try:
+        for i, batch in enumerate(_chunks(embeds, EMBEDS_PER_MESSAGE)):
+            if i:
+                time.sleep(1.1)
+            resp = sender(url, {"username": "Sharp Money", "embeds": batch})
+            status = getattr(resp, "status_code", 200)
+            if status is not None and int(status) >= 400:
+                print(f"Discord error {status}: {getattr(resp, 'text', '')}", flush=True)
+                return posted, f"http_{status}"
+            posted += len(batch)
+            for play in fresh[i * EMBEDS_PER_MESSAGE : i * EMBEDS_PER_MESSAGE + len(batch)]:
+                cache.keys.add(play_key(play, league))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Discord alerts failed: {exc}", flush=True)
+        return posted, "error"
+    return posted, "ok"
+
+
+def _retry_after_seconds(resp: Any) -> float:
+    try:
+        wait = float(resp.json().get("retry_after", 1.0))
+    except Exception:  # noqa: BLE001
+        wait = 1.0
+    return min(max(wait, 0.5), 10.0)
+
+
+def _post_each(
+    sender: PostFn,
+    url: str,
+    plays: list[dict[str, Any]],
+    league: str,
+    config: dict[str, Any] | None,
+    cache: SentCache,
+) -> int:
+    """Post each play as its own message to a league channel. Returns the count sent."""
+    sent = 0
+    for i, play in enumerate(plays):
+        if i:
+            time.sleep(LEAGUE_POST_DELAY)
+        payload = {
+            "username": "Sharp Money",
+            "embeds": [build_embed(play, league=league, config=config)],
+        }
+        try:
+            resp = sender(url, payload)
+            status = getattr(resp, "status_code", 200)
+            if status is not None and int(status) == 429:
+                time.sleep(_retry_after_seconds(resp))
+                resp = sender(url, payload)
+                status = getattr(resp, "status_code", 200)
+            if status is not None and int(status) >= 400:
+                print(f"Discord {league} channel error {status}: {getattr(resp, 'text', '')}", flush=True)
+                break
+        except Exception as exc:  # noqa: BLE001
+            print(f"Discord {league} channel failed: {exc}", flush=True)
+            break
+        sent += 1
+        cache.keys.add(league_play_key(play_key(play, league)))
+    return sent
+
+
 def post_sharp_alerts(
     output: dict[str, Any],
     *,
     webhook_url: str | None = None,
+    league_url: str | None | object = _FROM_ENV,
     dry_run: bool = False,
     force: bool = False,
     cache_path: Path | None = None,
@@ -508,6 +606,10 @@ def post_sharp_alerts(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Filter A/A+, skip already-sent keys, POST embeds. Never raises to caller.
+
+    Plays go to the main sharp-money webhook in batches. When
+    ``DISCORD_SHARP_<LEAGUE>_WEBHOOK_URL`` is set (NBA, NFL, NCAAB, NHL, NCAAF,
+    ...), each play is also posted on its own to that league's channel.
 
     Every finder payload is also upserted to Convex (`sharpMoneyPlays`) unless a
     custom Discord `post_fn` is injected (tests).
@@ -544,52 +646,73 @@ def post_sharp_alerts(
         return {"posted": 0, "skipped": started, "reason": "started"}
 
     cache = SentCache(cache_path or DEFAULT_CACHE)
+    url = webhook_url or webhook_url_from_env()
+    if league_url is _FROM_ENV:
+        league_url = league_webhook_url_from_env(league)
+    # Never post the same play twice into one channel.
+    if league_url and league_url == url:
+        league_url = None
+
+    # The sharp-money channel and the league channel dedupe separately, so a
+    # failure on one never causes a repeat (or a skip) on the other.
     fresh: list[dict[str, Any]] = []
+    league_fresh: list[dict[str, Any]] = []
     skipped = started
     for play in plays:
         key = play_key(play, league)
-        if not force and key in cache.keys:
+        if force or key not in cache.keys:
+            fresh.append(play)
+        else:
             skipped += 1
-            continue
-        fresh.append(play)
-    if not fresh:
+        if league_url and (force or league_play_key(key) not in cache.keys):
+            league_fresh.append(play)
+    if not fresh and not league_fresh:
         print(f"Discord: all {len(plays)} A/A+ play(s) already posted.")
         return {"posted": 0, "skipped": skipped, "reason": "deduped"}
 
     embeds = [build_embed(p, league=league, config=config) for p in fresh]
-    url = webhook_url or webhook_url_from_env()
     if dry_run:
         print(json.dumps({"username": "Sharp Money", "embeds": embeds}, indent=2))
         print(f"Discord dry-run: {len(embeds)} embed(s), skipped {skipped}.")
-        return {"posted": 0, "skipped": skipped, "reason": "dry_run", "embeds": embeds}
-
-    if not url:
-        print("Discord: no DISCORD_SHARP_WEBHOOK_URL (skipping).")
-        return {"posted": 0, "skipped": skipped, "reason": "no_webhook"}
+        if league_fresh:
+            print(f"Discord dry-run: {len(league_fresh)} play(s) would post one by one to the {league} channel.")
+        return {
+            "posted": 0,
+            "skipped": skipped,
+            "reason": "dry_run",
+            "embeds": embeds,
+            "league_pending": len(league_fresh),
+        }
 
     sender = post_fn or _default_post
     posted = 0
-    try:
-        for i, batch in enumerate(_chunks(embeds, EMBEDS_PER_MESSAGE)):
-            if i:
-                time.sleep(1.1)
-            payload = {"username": "Sharp Money", "embeds": batch}
-            resp = sender(url, payload)
-            status = getattr(resp, "status_code", 200)
-            if status is not None and int(status) >= 400:
-                body = getattr(resp, "text", "")
-                print(f"Discord error {status}: {body}", flush=True)
-                return {"posted": posted, "skipped": skipped, "reason": f"http_{status}"}
-            posted += len(batch)
-            for play in fresh[i * EMBEDS_PER_MESSAGE : i * EMBEDS_PER_MESSAGE + len(batch)]:
-                cache.keys.add(play_key(play, league))
-        cache.save()
-    except Exception as exc:  # noqa: BLE001
-        print(f"Discord alerts failed: {exc}", flush=True)
-        return {"posted": posted, "skipped": skipped, "reason": "error"}
+    reason = "ok"
+    if fresh:
+        if not url:
+            print("Discord: no DISCORD_SHARP_WEBHOOK_URL (skipping).")
+            reason = "no_webhook"
+        else:
+            posted, reason = _post_batches(sender, url, fresh, embeds, league, cache)
 
-    print(f"Discord: posted {posted} A/A+ play(s), skipped {skipped}.")
-    return {"posted": posted, "skipped": skipped, "reason": "ok"}
+    league_posted = 0
+    if league_fresh and league_url:
+        league_posted = _post_each(sender, league_url, league_fresh, league, config, cache)
+
+    try:
+        cache.save()
+    except OSError as exc:
+        print(f"Discord: could not save the sent cache: {exc}", flush=True)
+
+    if reason == "ok":
+        print(f"Discord: posted {posted} A/A+ play(s), skipped {skipped}.")
+    if league_url:
+        print(f"Discord {league} channel: posted {league_posted} of {len(league_fresh)} play(s).")
+    return {
+        "posted": posted,
+        "skipped": skipped,
+        "reason": reason,
+        "league_posted": league_posted,
+    }
 
 
 if __name__ == "__main__":
