@@ -4,7 +4,9 @@ One Ubuntu 24.04 `t3.medium` in **eu-west-1** runs three processes:
 
 - **Monitor** (`polymaker-monitor.service`) — always-on `poly-sharp-finder` (whale + smart-wallet convergence).
 - **Sharp pipeline** (`polymaker-sharp.timer`) — every 30 minutes at `:00/:30`, first reconcile resting maker orders (record fills; resting GTC orders stay open through tip-off), then scrape MLB + WNBA + NCAAF + NFL splits and rest post-only limit buys only when every required source is on **today's Pacific slate** (NCAAF uses a 6-day weekend window; NFL uses 7 days so Monday night is included).
-- **NFL EV pipeline** (`polymaker-ev.timer`) — every 30 minutes at `:15/:45`, scrape RotoWire + Kalshi + Polymarket, score `tradable` rows, and post +EV cards to Discord + X. Kalshi/Polymarket buys are paused (`order_placement.ENABLED = False`). Set that flag to True to buy again (fee-adjusted edge ≥ 5 points, confidence ≥ 0.80, $10 each; live orders still require `POLYMAKER_LIVE=1` and a Convex claim).
+- **NFL EV pipeline** (`polymaker-ev.timer`) — every 30 minutes at `:15/:45`, scrape RotoWire + Kalshi + Polymarket, score `tradable` rows, and post +EV cards to Discord + X. Kalshi/Polymarket +EV buys are post-only maker limits (`order_placement.ENABLED = True`): $25 each, 40–60¢ band, 5–20 point edge, fair ≤ 0.80, one line per player+stat+game, unfilled orders expire at kickoff. Live orders still require `POLYMAKER_LIVE=1` and a Convex claim.
+
+**Auto-deploy:** pushing to `main` runs `.github/workflows/deploy-ec2.yml`, which uses SSM to run `infra/deploy/remote-deploy.sh` on the instance (tagged `App=polymaker`). That resets `/opt/polymaker` to `origin/main`, rebuilds the image, refreshes the systemd units, and restarts the monitor. It waits for any running sharp/EV job to finish first. Setup: apply `infra/terraform/github-deploy.tf` (outputs `github_deploy_role_arn`), then set the GitHub repo variable `AWS_DEPLOY_ROLE_ARN` to that ARN. Until the variable is set the workflow is skipped.
 
 ## 1. Put secrets in SSM
 

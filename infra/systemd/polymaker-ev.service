@@ -1,5 +1,5 @@
 [Unit]
-Description=Polymaker NFL fair-value EV scrape + Discord alerts (buys paused)
+Description=Polymaker NFL fair-value EV scrape + Discord alerts + maker orders
 After=docker.service
 Requires=docker.service
 
