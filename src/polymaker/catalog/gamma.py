@@ -202,7 +202,11 @@ def parse_market(raw: dict[str, Any], reward_rates: dict[str, float] | None = No
     try:
         if not raw.get("acceptingOrders", False):
             return None
-        token_ids = _json_list(raw.get("clobTokenIds"))
+        version = str(raw.get("version") or "v1").lower()
+        if version not in ("v1", "v2"):
+            return None
+        # Gamma: choose outcome IDs by `version`, even when both fields are present
+        token_ids = _json_list(raw.get("positionIds" if version == "v2" else "clobTokenIds"))
         outcomes = _json_list(raw.get("outcomes"))
         if len(token_ids) != 2 or len(outcomes) != 2:
             return None  # only binary markets
@@ -251,6 +255,7 @@ def parse_market(raw: dict[str, Any], reward_rates: dict[str, float] | None = No
             one_hour_price_change=float(raw.get("oneHourPriceChange") or 0),
             one_day_price_change=float(raw.get("oneDayPriceChange") or 0),
             start_time_iso=str(start_time_iso) if start_time_iso else None,
+            version=version,
         )
     except (KeyError, ValueError, TypeError) as exc:
         log.warning("parse_market_failed", err=str(exc), slug=raw.get("slug"))

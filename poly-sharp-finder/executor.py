@@ -269,6 +269,7 @@ class SignalExecutor:
             end_date_iso=None,
             event_id=None,
             start_time_iso=market.start_time or None,
+            version=market.version,
         )
 
     async def _event_for_pregame_gate(self, market: WatchedMarket) -> dict[str, Any]:

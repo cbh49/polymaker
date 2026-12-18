@@ -61,6 +61,22 @@ def test_parse_market_reads_event_start_time():
     assert m.start_time_iso == "2026-08-20T17:05:00Z"
 
 
+def test_parse_market_selects_ids_by_version():
+    assert parse_market(RAW).version == "v1"
+    v2 = parse_market({**RAW, "version": "v2", "clobTokenIds": json.dumps(["ctf-a", "ctf-b"]),
+                       "positionIds": ["pos-yes", "pos-no"]})
+    assert v2 is not None and v2.is_v2
+    assert (v2.yes.token_id, v2.no.token_id) == ("pos-yes", "pos-no")
+    assert parse_market({**RAW, "version": "v9"}) is None
+
+
+def test_store_round_trips_version(tmp_path):
+    store = CatalogStore(tmp_path / "state.db")
+    store.upsert_market(parse_market({**RAW, "version": "v2", "positionIds": ["p1", "p2"]}))
+    assert store.get("0xabc").version == "v2"
+    store.close()
+
+
 def test_parse_market_rejects_non_binary_and_closed():
     triple = {**RAW, "clobTokenIds": json.dumps(["a", "b", "c"]),
               "outcomes": json.dumps(["A", "B", "C"])}

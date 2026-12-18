@@ -259,6 +259,7 @@ def markets_to_watch_rows(
                 "no_outcome": meta.tokens[1].outcome,
                 "slug": meta.slug,
                 "start_time": meta.start_time_iso,
+                "version": meta.version,
                 "sharp_tier": ann.get("sharp_tier"),
                 "sharp_side": ann.get("sharp_side"),
                 "sharp_composite_gap": ann.get("sharp_composite_gap"),

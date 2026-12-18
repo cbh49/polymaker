@@ -1897,7 +1897,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=3.0.5" },
     { name = "pillow", specifier = ">=11.0" },
     { name = "playwright", specifier = ">=1.49" },
-    { name = "py-clob-client-v2", specifier = "==1.0.2" },
+    { name = "py-clob-client-v2", specifier = "==1.2.3" },
     { name = "pydantic", specifier = ">=2.10" },
     { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3" },
@@ -2053,7 +2053,7 @@ wheels = [
 
 [[package]]
 name = "py-clob-client-v2"
-version = "1.0.2"
+version = "1.2.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "eth-abi" },
@@ -2063,9 +2063,9 @@ dependencies = [
     { name = "poly-eip712-structs" },
     { name = "py-order-utils" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/53/de/7d5c9e02988a221c44ab2d74b4bd682810e3e3f3a4856be7eef2bc874f6e/py_clob_client_v2-1.0.2.tar.gz", hash = "sha256:9c19a86a1ca67a995f3da4f2d95fd5d5e9e7e14777cb6fe4294b90040ccf67d0", size = 45727, upload-time = "2026-07-02T08:28:59.125Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2f/c9/d9aaf78c34c6b839d19ea9887a9b59df85725a5be2fa5237084c8b907953/py_clob_client_v2-1.2.3.tar.gz", hash = "sha256:11cf587a1833a9b770ed51549ac6ed72b81f99798de438c6b08b0885fc008776", size = 51121, upload-time = "2026-12-14T10:42:39.837Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2b/b9/2a72a6da948ab7df4b27335d515a1ebd061b8b1b855813af8c6202506b21/py_clob_client_v2-1.0.2-py3-none-any.whl", hash = "sha256:ca0b15016c3850ebafd702c0ffea134b4779878289590922a6ac43045cd3486a", size = 49168, upload-time = "2026-07-02T08:28:57.862Z" },
+    { url = "https://files.pythonhosted.org/packages/82/cc/975491da1afab9aad7103a5a442e6b7392e7e5946347e838d3d2209ca808/py_clob_client_v2-1.2.3-py3-none-any.whl", hash = "sha256:723f874a717c88998da1920d1ffaf928add0954da6ef96f700011da0aab7c46f", size = 50693, upload-time = "2026-12-14T10:42:38.685Z" },
 ]
 
 [[package]]

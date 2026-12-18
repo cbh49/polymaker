@@ -29,8 +29,17 @@ log = get_logger("execution.gateway")
 _T = TypeVar("_T")
 
 
+_CTF = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
+_POSITION_MANAGER = "0x006F54F7f9A22e0000CC2AB60031000000ae9fEF"  # Protocol V2 ERC-1155
+
+
 def _tick_str(tick: float) -> str:
     return f"{tick:g}"
+
+
+def _asset_kwargs(token_id: str, meta: MarketMeta) -> dict[str, str]:
+    """V2 markets must be ordered by position_id so the client signs for ExchangeV3."""
+    return {"position_id": token_id} if meta.is_v2 else {"token_id": token_id}
 
 
 class ExecutionGateway:
@@ -169,7 +178,8 @@ class ExecutionGateway:
             args = []
             for q in quotes:
                 signed = self._client.create_order(
-                    OrderArgsV2(token_id=q.token_id, price=q.price, size=q.size, side=q.side.value),
+                    OrderArgsV2(**_asset_kwargs(q.token_id, meta), price=q.price, size=q.size,
+                                side=q.side.value),
                     options=opts,
                 )
                 args.append(PostOrdersV2Args(order=signed, orderType=OrderType.GTC))
@@ -278,7 +288,7 @@ class ExecutionGateway:
             )
             order_type = OrderType.GTD if expiration is not None else OrderType.GTC
             order_kwargs: dict[str, Any] = {
-                "token_id": token_id,
+                **_asset_kwargs(token_id, meta),
                 "price": round(float(price), 4),
                 "size": round(float(size), 2),
                 "side": Side.BUY.value,
@@ -398,7 +408,7 @@ class ExecutionGateway:
             )
 
             ot = OrderType.FAK if fak else OrderType.FOK
-            args = MarketOrderArgsV2(token_id=token_id, amount=amount,
+            args = MarketOrderArgsV2(**_asset_kwargs(token_id, meta), amount=amount,
                                      side=side.value, order_type=ot)
             opts = PartialCreateOrderOptions(tick_size=_tick_str(meta.tick_size),
                                              neg_risk=meta.neg_risk)
@@ -472,13 +482,13 @@ class ExecutionGateway:
                 try:
                     w3 = Web3(Web3.HTTPProvider(rpc, request_kwargs={"timeout": 15}))
                     w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
-                    ctf = w3.eth.contract(
-                        address=Web3.to_checksum_address("0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"),
-                        abi=abi,
+                    holder = Web3.to_checksum_address(self.funder)
+                    # an ID lives in exactly one of CTF (v1) / PositionManager (v2)
+                    raw = sum(
+                        w3.eth.contract(address=Web3.to_checksum_address(addr), abi=abi)
+                        .functions.balanceOf(holder, int(token_id)).call()
+                        for addr in (_CTF, _POSITION_MANAGER)
                     )
-                    raw = ctf.functions.balanceOf(
-                        Web3.to_checksum_address(self.funder), int(token_id)
-                    ).call()
                     return float(raw) / 1e6
                 except Exception:  # noqa: BLE001, PERF203 - try next RPC
                     continue
@@ -513,14 +523,14 @@ class ExecutionGateway:
                 try:
                     w3 = Web3(Web3.HTTPProvider(rpc, request_kwargs={"timeout": 20}))
                     w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
-                    ctf = w3.eth.contract(
-                        address=Web3.to_checksum_address("0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"),
-                        abi=abi,
-                    )
+                    contracts = [
+                        w3.eth.contract(address=Web3.to_checksum_address(addr), abi=abi)
+                        for addr in (_CTF, _POSITION_MANAGER)
+                    ]
                     funder = Web3.to_checksum_address(self.funder)
                     out: dict[str, float] = {}
                     for tid in token_ids:
-                        raw = ctf.functions.balanceOf(funder, int(tid)).call()
+                        raw = sum(c.functions.balanceOf(funder, int(tid)).call() for c in contracts)
                         out[tid] = float(raw) / 1e6
                     return out
                 except Exception:  # noqa: BLE001, PERF203

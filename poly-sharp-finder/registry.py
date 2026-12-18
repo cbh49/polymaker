@@ -24,6 +24,7 @@ class WatchedMarket:
     no_outcome: str = ""       # outcome label for no token
     slug: str = ""             # polymarket slug when known
     start_time: str = ""       # Gamma event.startTime (ISO UTC), when known
+    version: str = "v1"        # Gamma market version ("v2" = Protocol V2 / ExchangeV3)
     # optional link back to your own sharp-tracker output for this game
     sharp_tier: Optional[str] = None
     sharp_side: Optional[str] = None
@@ -82,6 +83,7 @@ def load_watch_list(path: str) -> List[WatchedMarket]:
                 no_outcome=str(row.get("no_outcome") or ""),
                 slug=str(row.get("slug") or ""),
                 start_time=str(row.get("start_time") or row.get("startTime") or ""),
+                version=str(row.get("version") or "v1"),
                 sharp_tier=row.get("sharp_tier"),
                 sharp_side=row.get("sharp_side"),
                 sharp_composite_gap=(

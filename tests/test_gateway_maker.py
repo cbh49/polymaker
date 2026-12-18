@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -52,6 +53,55 @@ async def test_place_limit_buy_is_gtc_post_only(meta) -> None:
     assert order_type == "GTC" and post_only is True
     args = client.created[0]
     assert args.price == 0.5 and args.size == 50.0 and args.side == "BUY"
+
+
+@pytest.mark.asyncio
+async def test_v2_market_orders_by_position_id(meta) -> None:
+    client = FakeClob()
+    await _gw(client, meta).place_limit_buy("tok", 0.50, 50.0, meta)
+    await _gw(client, replace(meta, version="v2")).place_limit_buy(
+        "pos", 0.50, 50.0, replace(meta, version="v2")
+    )
+    v1, v2 = client.created
+    assert (v1.token_id, v1.position_id) == ("tok", None)
+    assert (v2.token_id, v2.position_id) == (None, "pos")
+
+
+@pytest.mark.parametrize(
+    ("version", "exchange"),
+    [("v1", "0xE111180000d2663C0091e4f400237545B87B996B"),
+     ("v2", "0xe3333700cA9d93003F00f0F71f8515005F6c00Aa")],
+)
+@pytest.mark.asyncio
+async def test_real_client_signs_v2_markets_for_exchange_v3(
+    meta, monkeypatch, version, exchange
+) -> None:
+    from py_clob_client_v2.client import ClobClient
+    from py_clob_client_v2.order_builder import builder as builder_mod
+
+    used: list[str] = []
+    real = builder_mod.ExchangeOrderBuilderV2
+
+    def spy(addr: str, *a: Any, **k: Any) -> Any:
+        used.append(addr)
+        return real(addr, *a, **k)
+
+    monkeypatch.setattr(builder_mod, "ExchangeOrderBuilderV2", spy)
+    clob = ClobClient(
+        host="https://clob.invalid", chain_id=137, key="0x" + "11" * 32,
+        signature_type=2, funder="0x5AB6d11C6A3433d59CC9742729b48Ff67e38AA36",
+    )
+    monkeypatch.setattr(clob, "_ClobClient__resolve_version", lambda *a, **k: 2)
+    monkeypatch.setattr(clob, "get_tick_size", lambda *_a: "0.01")
+    m = replace(meta, version=version)
+
+    class Recording(FakeClob):
+        def create_order(self, args: Any, options: Any = None) -> Any:
+            return clob.create_order(args, options)
+
+    out = await _gw(Recording(), m).place_limit_buy("123456789", 0.50, 10.0, m)
+    assert out["order_id"] == "0xlive"
+    assert used == [exchange]
 
 
 @pytest.mark.asyncio

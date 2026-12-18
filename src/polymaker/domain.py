@@ -65,6 +65,13 @@ class MarketMeta:
     one_hour_price_change: float = 0.0
     one_day_price_change: float = 0.0
     start_time_iso: str | None = None  # Gamma event.startTime (game tip-off, UTC)
+    # Gamma `version`: "v2" markets (Polymarket Protocol V2) must be signed for
+    # ExchangeV3 as position orders; "v1" markets are CTF and keep ExchangeV2.
+    version: str = "v1"
+
+    @property
+    def is_v2(self) -> bool:
+        return self.version == "v2"
 
     @property
     def yes(self) -> TokenMeta:
