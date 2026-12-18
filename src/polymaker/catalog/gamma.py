@@ -169,6 +169,19 @@ class GammaClient:
             log.warning("market_by_slug_failed", slug=slug, err=str(exc))
             return None
 
+    async def market_by_id(self, market_id: str) -> dict[str, Any] | None:
+        """Fetch a single market by numeric Gamma id (`GET /markets/{id}`)."""
+        try:
+            r = await self._client.get(f"/markets/{market_id}")
+            if r.status_code == 404:
+                return None
+            r.raise_for_status()
+            data = r.json()
+            return data if isinstance(data, dict) else None
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("market_by_id_failed", market_id=market_id, err=str(exc))
+            return None
+
     async def event_by_slug(self, slug: str) -> dict[str, Any] | None:
         """Fetch a single active/open event by slug (`GET /events?slug=`)."""
         try:
