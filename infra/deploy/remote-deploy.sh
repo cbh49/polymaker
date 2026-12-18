@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs ON the EC2 host (via SSM from .github/workflows/deploy-ec2.yml) after
+# Runs ON the EC2 host (via SSM, see infra/README.md) after
 # /opt/polymaker has been reset to origin/main. Rebuilds the image, refreshes
 # the systemd units, and restarts the long-running monitor.
 set -euo pipefail

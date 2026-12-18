@@ -6,7 +6,15 @@ One Ubuntu 24.04 `t3.medium` in **eu-west-1** runs three processes:
 - **Sharp pipeline** (`polymaker-sharp.timer`) — every 30 minutes at `:00/:30`, first reconcile resting maker orders (record fills; resting GTC orders stay open through tip-off), then scrape MLB + WNBA + NCAAF + NFL splits and rest post-only limit buys only when every required source is on **today's Pacific slate** (NCAAF uses a 6-day weekend window; NFL uses 7 days so Monday night is included).
 - **NFL EV pipeline** (`polymaker-ev.timer`) — every 30 minutes at `:15/:45`, scrape RotoWire + Kalshi + Polymarket, score `tradable` rows, and post +EV cards to Discord + X. Kalshi/Polymarket +EV buys are post-only maker limits (`order_placement.ENABLED = True`): $25 each, 40–60¢ band, 5–20 point edge, fair ≤ 0.80, one line per player+stat+game, unfilled orders expire at kickoff. Live orders still require `POLYMAKER_LIVE=1` and a Convex claim.
 
-**Auto-deploy:** pushing to `main` runs `.github/workflows/deploy-ec2.yml`, which uses SSM to run `infra/deploy/remote-deploy.sh` on the instance (tagged `App=polymaker`). That resets `/opt/polymaker` to `origin/main`, rebuilds the image, refreshes the systemd units, and restarts the monitor. It waits for any running sharp/EV job to finish first. Setup: apply `infra/terraform/github-deploy.tf` (outputs `github_deploy_role_arn`), then set the GitHub repo variable `AWS_DEPLOY_ROLE_ARN` to that ARN. Until the variable is set the workflow is skipped.
+**Deploy `main` to the instance** (from a laptop with AWS credentials):
+
+```bash
+aws ssm send-command --region eu-west-1 --targets Key=tag:App,Values=polymaker \
+  --document-name AWS-RunShellScript --timeout-seconds 3600 \
+  --parameters '{"commands":["cd /opt/polymaker && git fetch origin main && git reset --hard FETCH_HEAD && bash infra/deploy/remote-deploy.sh"],"executionTimeout":["3000"]}'
+```
+
+`infra/deploy/remote-deploy.sh` waits for any running sharp/EV job, rebuilds the image, refreshes the systemd units, and restarts the monitor.
 
 ## 1. Put secrets in SSM
 
