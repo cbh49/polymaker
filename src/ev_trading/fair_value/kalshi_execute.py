@@ -186,26 +186,31 @@ def send_kalshi_maker(
     limit_price: float,
     contracts: int,
     post_only: bool = True,
+    expiration_time: int | None = None,
 ) -> dict[str, Any]:
     """Rest a GTC buy at `limit_price` for `contracts`. Never an IOC/taker order.
 
     `side` is a YES/NO label. NO buys rest as a YES-book ask at `1 - limit_price`,
     which sits above the YES bid whenever `limit_price` is below the NO ask.
+    Optional `expiration_time` (unix seconds) expires the order at kickoff.
     Returns order id and any immediate fill info (a post-only order has none).
     """
     if contracts < 1:
         raise ValueError(f"cannot place {contracts} contracts")
     book_side, yes_leg = v2_book_order(side, limit_price)
     client_order_id = str(uuid.uuid4())
-    resp = client.create_event_order(
-        ticker=ticker,
-        side=book_side,
-        count=_count_fp(contracts),
-        price=_dollars_fp(yes_leg),
-        time_in_force="good_till_canceled",
-        client_order_id=client_order_id,
-        post_only=post_only,
-    )
+    kwargs: dict[str, Any] = {
+        "ticker": ticker,
+        "side": book_side,
+        "count": _count_fp(contracts),
+        "price": _dollars_fp(yes_leg),
+        "time_in_force": "good_till_canceled",
+        "client_order_id": client_order_id,
+        "post_only": post_only,
+    }
+    if expiration_time is not None:
+        kwargs["expiration_time"] = int(expiration_time)
+    resp = client.create_event_order(**kwargs)
     resp = resp if isinstance(resp, dict) else {"raw": resp}
     return {
         "response": resp,

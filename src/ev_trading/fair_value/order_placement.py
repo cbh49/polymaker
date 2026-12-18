@@ -1,11 +1,11 @@
-"""Live +EV buys on Kalshi and Polymarket.
+"""Live +EV maker buys on Kalshi and Polymarket.
 
-Odds scoring and Discord/X cards stay on. Flip ENABLED to send orders again.
+Odds scoring and Discord/X cards stay on. Flip ENABLED to pause/resume orders.
 """
 
 from __future__ import annotations
 
-# Paused. Set True to resume Kalshi IOC and Polymarket FAK buys for +EV rows.
-ENABLED = False
+# Active. Post-only maker orders expiring at kickoff; still requires --live or POLYMAKER_LIVE=1.
+ENABLED = True
 
 PAUSE_DETAIL = "+EV order placement paused"

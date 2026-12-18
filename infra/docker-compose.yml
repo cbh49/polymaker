@@ -72,9 +72,9 @@ services:
     command:
       - python
       - scripts/run_nfl_ev_pipeline.py
-      # +EV Kalshi/Polymarket buys are paused in
-      # src/ev_trading/fair_value/order_placement.py (ENABLED = False).
-      # These flags stay so flipping ENABLED resumes the same job.
+      # +EV Kalshi/Polymarket post-only maker buys ($25 default, 40-60c band,
+      # 5-20% edge, fair<=0.80, one line per player+stat+game, expire at kickoff).
+      # Controlled by src/ev_trading/fair_value/order_placement.py (ENABLED = True).
       - --trade
       - both
       - --min-edge-pct

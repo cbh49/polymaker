@@ -16,7 +16,7 @@ A row is +EV when:
 fair_prob(side) − ask − taker_fee  ≥  min_edge
 ```
 
-The report cutoff is **1%** (`min_edge_pct` in `config/fair_value.json`). Ranking is `fee_adjusted_edge × confidence`, not raw edge alone. Execution is stricter: confidence ≥ 0.80 and fee-adjusted edge ≥ 5%, and only the liquid non-TD `tradable` bucket.
+The report cutoff is **1%** (`min_edge_pct` in `config/fair_value.json`). Ranking is `fee_adjusted_edge × confidence`, not raw edge alone. Execution (`ev_maker_execute.py` + `ev_selection.py`) is stricter: post-only maker orders ($25 default, expiring at kickoff) on the liquid non-TD `tradable` bucket with confidence ≥ 0.80, fee-adjusted edge 5–20%, fair_prob ≤ 0.80, price 0.40–0.60, 1¢ worse-price buffer, and at most one line per player+stat+game (picking the highest fee-adjusted maker edge across Kalshi and Polymarket).
 
 We always price the **ask** (what you pay to buy). The bid/ask midpoint is never the price we compare against.
 

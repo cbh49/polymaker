@@ -43,27 +43,19 @@ from ev_trading.fair_value.ev_ledger import (
     DEFAULT_MIN_EDGE_PCT,
     venues_from_trade_arg,
 )
-from ev_trading.fair_value.kalshi_execute import (
-    DEFAULT_FILLED_LOG as KALSHI_FILLED_LOG,
+from ev_trading.fair_value.ev_maker_execute import (
+    DEFAULT_EV_USD,
+    EvMakerConfig,
+    reconcile_ev_resting_orders,
+    render_ev_maker_results,
+    run_ev_maker_trades,
 )
-from ev_trading.fair_value.kalshi_execute import (
+from ev_trading.fair_value.ev_selection import (
+    DEFAULT_MAX_EDGE_PCT,
+    DEFAULT_MAX_FAIR_PROB,
+    DEFAULT_MAX_PRICE,
     DEFAULT_MIN_CONFIDENCE,
-    DEFAULT_USD,
-    KalshiTradeConfig,
-    run_kalshi_trades,
-)
-from ev_trading.fair_value.kalshi_execute import (
-    render_trade_results as render_kalshi_results,
-)
-from ev_trading.fair_value.polymarket_execute import (
-    DEFAULT_FILLED_LOG as POLY_FILLED_LOG,
-)
-from ev_trading.fair_value.polymarket_execute import (
-    PolyTradeConfig,
-    run_polymarket_trades,
-)
-from ev_trading.fair_value.polymarket_execute import (
-    render_trade_results as render_poly_results,
+    DEFAULT_MIN_PRICE,
 )
 from ev_trading.nfl_refresh import REPORT_OUT, run_nfl_refresh
 from polymaker.trading.convex_trades import live_trading_enabled
@@ -86,15 +78,22 @@ def main() -> int:
         "--trade",
         choices=("kalshi", "polymarket", "both"),
         metavar="VENUE",
-        help="after the report, buy tradable rows on kalshi, polymarket, or both "
-        f"($10, confidence >= 0.80, edge >= {DEFAULT_MIN_EDGE_PCT:g} pts)",
+        help="after the report, rest post-only maker buys on kalshi, polymarket, or both "
+        f"(${DEFAULT_EV_USD:g}, conf >= {DEFAULT_MIN_CONFIDENCE:.2f}, "
+        f"edge {DEFAULT_MIN_EDGE_PCT:g}-{DEFAULT_MAX_EDGE_PCT:g} pts, "
+        f"price {DEFAULT_MIN_PRICE:.2f}-{DEFAULT_MAX_PRICE:.2f})",
     )
     parser.add_argument(
         "--live",
         action="store_true",
         help="send orders on --trade venue(s); also on when POLYMAKER_LIVE=1",
     )
-    parser.add_argument("--trade-usd", type=float, default=DEFAULT_USD, help="stake per row (default $10)")
+    parser.add_argument(
+        "--trade-usd",
+        type=float,
+        default=DEFAULT_EV_USD,
+        help=f"stake per row (default ${DEFAULT_EV_USD:g})",
+    )
     parser.add_argument(
         "--min-confidence",
         type=float,
@@ -177,39 +176,32 @@ def main() -> int:
     mode = "LIVE" if live else "dry-run"
     venue_label = "+".join(venues)
     print(
-        f"{venue_label} {mode}: tradable ∩ venue={venue_label} ∩ "
+        f"{venue_label} {mode} (maker): tradable ∩ venue={venue_label} ∩ "
         f"confidence>={args.min_confidence:.2f} ∩ "
-        f"edge>={args.min_edge_pct:g}pts @ ${args.trade_usd:.2f}/row"
+        f"edge={args.min_edge_pct:g}-{DEFAULT_MAX_EDGE_PCT:g}pts ∩ "
+        f"fair<={DEFAULT_MAX_FAIR_PROB:.2f} ∩ "
+        f"price={DEFAULT_MIN_PRICE:.2f}-{DEFAULT_MAX_PRICE:.2f} @ ${args.trade_usd:.2f}/group"
     )
 
-    failed = 0
-    if "kalshi" in venues:
-        kalshi_results = run_kalshi_trades(
-            source,
-            KalshiTradeConfig(
-                usd=args.trade_usd,
-                min_confidence=args.min_confidence,
-                min_edge_pct=args.min_edge_pct,
-                dry_run=not live,
-                filled_log=Path(args.filled_log) if args.filled_log else KALSHI_FILLED_LOG,
-            ),
-        )
-        render_kalshi_results(kalshi_results)
-        failed += sum(1 for row in kalshi_results if row.action == "failed")
-    if "polymarket" in venues:
-        poly_results = run_polymarket_trades(
-            source,
-            PolyTradeConfig(
-                usd=args.trade_usd,
-                min_confidence=args.min_confidence,
-                min_edge_pct=args.min_edge_pct,
-                dry_run=not live,
-                filled_log=Path(args.filled_log) if args.filled_log else POLY_FILLED_LOG,
-            ),
-        )
-        render_poly_results(poly_results)
-        failed += sum(1 for row in poly_results if row.action == "failed")
+    maker_cfg = EvMakerConfig(
+        usd=args.trade_usd,
+        venues=venues,
+        min_confidence=args.min_confidence,
+        min_edge_pct=args.min_edge_pct,
+        dry_run=not live,
+        filled_log=Path(args.filled_log) if args.filled_log else EvMakerConfig().filled_log,
+    )
 
+    if live:
+        import asyncio
+
+        reconciled = asyncio.run(reconcile_ev_resting_orders(maker_cfg))
+        if reconciled:
+            print(f"reconciled {len(reconciled)} EV resting order(s)")
+
+    maker_results = run_ev_maker_trades(source, maker_cfg)
+    render_ev_maker_results(maker_results)
+    failed = sum(1 for row in maker_results if row.action == "failed")
     return 1 if failed else 0
 
 

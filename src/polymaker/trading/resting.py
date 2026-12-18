@@ -495,6 +495,7 @@ async def _finalize(
         "low_volume_dog_flag": rec.low_volume_dog_flag,
         "buy_price": buy_price,
         "shares": shares,
+        "claimed_keys": list(rec.claimed_keys),
         "clv_status": "unavailable" if rec.venue == "kalshi" else "pending",
     }
     if rec.venue == "kalshi":

@@ -55,6 +55,24 @@ def nfl_ev_trade_key(venue: str, market_id: str, side: str) -> str:
     return f"nfl-ev|{venue}|{market_id.strip()}|{(side or '').strip().lower()}"
 
 
+def nfl_ev_player_lock_key(
+    kickoff_date: str,
+    matchup: str,
+    player: str | None,
+    stat: str,
+) -> str:
+    """Lock key ensuring at most one line per player+stat+game (or game+stat)."""
+    import re
+
+    def _norm(value: Any) -> str:
+        return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+    date_part = str(kickoff_date or "").strip()[:10]
+    return (
+        f"nfl-ev-lock|{date_part}|{_norm(matchup)}|{_norm(player)}|{_norm(stat)}"
+    )
+
+
 def venues_from_trade_arg(trade: str | None) -> tuple[str, ...]:
     if trade == "both":
         return ("kalshi", "polymarket")
@@ -155,9 +173,10 @@ def claim_nfl_ev(
     slug: str | None = None,
     condition_id: str | None = None,
     slug_lock_key: str | None = None,
+    player_lock_key: str | None = None,
     trade_data: dict[str, Any] | None = None,
 ) -> tuple[list[str], str | None]:
-    """Claim the canonical NFL EV key, then an optional Polymarket slug lock."""
+    """Claim the canonical NFL EV key, then optional slug and player-stat locks."""
     canonical = nfl_ev_trade_key(venue, market_id, side)
     claim = ledger.claim(
         trade_key_value=canonical,
@@ -176,9 +195,11 @@ def claim_nfl_ev(
     if not claim.claimed:
         return [], claim.detail
     claimed = [canonical]
-    if slug_lock_key and slug_lock_key != canonical:
+    for lock_key in (slug_lock_key, player_lock_key):
+        if not lock_key or lock_key in claimed:
+            continue
         lock = ledger.claim(
-            trade_key_value=slug_lock_key,
+            trade_key_value=lock_key,
             league=NFL_EV_LEAGUE,
             source=NFL_EV_SOURCE,
             matchup=matchup,
@@ -191,9 +212,9 @@ def claim_nfl_ev(
             payload={**payload, "lockOnly": True},
         )
         if not lock.claimed:
-            ledger.release(canonical)
+            release_keys(ledger, claimed)
             return [], lock.detail
-        claimed.append(slug_lock_key)
+        claimed.append(lock_key)
     return claimed, None
 
 

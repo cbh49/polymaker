@@ -249,9 +249,11 @@ class ExecutionGateway:
         meta: MarketMeta,
         *,
         post_only: bool = True,
+        expiration: int | None = None,
     ) -> dict[str, Any]:
-        """Post one GTC limit BUY. Post-only orders are rejected, never filled as taker.
+        """Post one GTC (or GTD when `expiration` unix seconds is set) limit BUY.
 
+        Post-only orders are rejected, never filled as taker.
         Returns {order_id, status, error, raw}. `error` is set when the order was
         not accepted (including a post-only rejection for crossing the book).
         """
@@ -274,17 +276,21 @@ class ExecutionGateway:
             opts = PartialCreateOrderOptions(
                 tick_size=_tick_str(meta.tick_size), neg_risk=meta.neg_risk
             )
+            order_type = OrderType.GTD if expiration is not None else OrderType.GTC
+            order_kwargs: dict[str, Any] = {
+                "token_id": token_id,
+                "price": round(float(price), 4),
+                "size": round(float(size), 2),
+                "side": Side.BUY.value,
+            }
+            if expiration is not None:
+                order_kwargs["expiration"] = int(expiration)
             try:
                 signed = self._client.create_order(
-                    OrderArgsV2(
-                        token_id=token_id,
-                        price=round(float(price), 4),
-                        size=round(float(size), 2),
-                        side=Side.BUY.value,
-                    ),
+                    OrderArgsV2(**order_kwargs),
                     options=opts,
                 )
-                resp = self._client.post_order(signed, OrderType.GTC, post_only)
+                resp = self._client.post_order(signed, order_type, post_only)
             except Exception as exc:  # noqa: BLE001 - surface as data, never crash the caller
                 return {"order_id": None, "status": "failed", "error": str(exc), "raw": {}}
             return _parse_post_order(resp)
