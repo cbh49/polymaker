@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import os
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,9 @@ EVENTS_PAGE_LIMIT = 200
 MARKETS_PAGE_LIMIT = 1000
 MAX_RETRIES = 8
 REQUEST_TIMEOUT = 30
+SHARD_FEE_BUFFER_USD = 1.0
+SHARD_TRANSFER_POLLS = 15
+SHARD_TRANSFER_POLL_SECONDS = 1.0
 
 
 def _find_env_file() -> Path | None:
@@ -255,7 +259,58 @@ class KalshiClient:
             body["post_only"] = True
         if expiration_time is not None:
             body["expiration_time"] = int(expiration_time)
-        return self.post("/portfolio/events/orders", body)
+        try:
+            return self.post("/portfolio/events/orders", body)
+        except requests.HTTPError as exc:
+            if "insufficient_balance" not in str(exc):
+                raise
+            yes_px = float(price)
+            cost = float(count) * (yes_px if side == "bid" else 1.0 - yes_px)
+            if not self.fund_market_shard(ticker, cost + SHARD_FEE_BUFFER_USD):
+                raise
+            return self.post("/portfolio/events/orders", body)
+
+    def shard_balances(self) -> dict[int, float]:
+        """Cash per exchange shard (dollars). API orders only spend their market's shard."""
+        data = self.request("GET", "/portfolio/balance", auth=True)
+        return {
+            int(row.get("exchange_index") or 0): float(row.get("balance") or 0)
+            for row in data.get("balance_breakdown") or []
+        }
+
+    def fund_market_shard(self, ticker: str, needed_usd: float) -> bool:
+        """Move the shortfall onto `ticker`'s shard from the best-funded shard.
+
+        The Kalshi app does this automatically; API orders do not. Returns True
+        once the shard holds `needed_usd`, False if no other shard can cover it.
+        """
+        shard = int(self.get_market(ticker).get("exchange_index") or 0)
+        balances = self.shard_balances()
+        shortfall = needed_usd - balances.get(shard, 0.0)
+        if shortfall <= 0:
+            return False
+        donors = [(bal, idx) for idx, bal in balances.items() if idx != shard and bal >= shortfall]
+        if not donors:
+            return False
+        _, donor = max(donors)
+        self.request(
+            "POST",
+            "/portfolio/intra_exchange_instance_transfer",
+            json_body={
+                "source": "event_contract",
+                "destination": "event_contract",
+                "amount": int(round(shortfall * 10_000)),
+                "source_exchange_shard": donor,
+                "destination_exchange_shard": shard,
+                "client_transfer_id": str(uuid.uuid4()),
+            },
+            auth=True,
+        )
+        for _ in range(SHARD_TRANSFER_POLLS):
+            if self.shard_balances().get(shard, 0.0) >= needed_usd - 1e-6:
+                return True
+            time.sleep(SHARD_TRANSFER_POLL_SECONDS)
+        return False
 
     def get_order(self, order_id: str) -> dict[str, Any]:
         """One order incl. fill counts and maker/taker fees. May 404 right after a write."""

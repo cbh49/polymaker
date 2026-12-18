@@ -112,6 +112,69 @@ def test_kalshi_create_order_sends_post_only_and_expiry(monkeypatch) -> None:
     assert "post_only" not in sent["body"]
 
 
+def test_kalshi_order_funds_market_shard_on_insufficient_balance(monkeypatch) -> None:
+    import requests
+
+    import ev_trading.venues.kalshi.api as kalshi_api
+
+    monkeypatch.setattr(kalshi_api.time, "sleep", lambda _s: None)
+    client = KalshiClient(api_key_id="k", private_key_path=None)
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+    state = {"orders": 0, "shard0": 5.0}
+
+    def fake_request(method: str, path: str, **kw: Any) -> dict[str, Any]:
+        calls.append((method, path, kw))
+        if path == "/portfolio/events/orders":
+            state["orders"] += 1
+            if state["orders"] == 1:
+                raise requests.HTTPError('400 POST: {"error":{"code":"insufficient_balance"}}')
+            return {"order_id": "o1"}
+        if path == "/markets/KXNFL-1":
+            return {"market": {"ticker": "KXNFL-1", "exchange_index": 0}}
+        if path == "/portfolio/balance":
+            return {"balance_breakdown": [
+                {"exchange_index": 0, "balance": f"{state['shard0']:.4f}"},
+                {"exchange_index": 3, "balance": "514.0000"},
+            ]}
+        if path == "/portfolio/intra_exchange_instance_transfer":
+            state["shard0"] += kw["json_body"]["amount"] / 10_000
+            return {"transfer_id": "t1"}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(client, "request", fake_request)
+    resp = client.create_event_order(
+        ticker="KXNFL-1", side="bid", count="50.00", price="0.4300",
+        time_in_force="good_till_canceled", post_only=True,
+    )
+    assert resp["order_id"] == "o1"
+    transfer = next(kw["json_body"] for _m, p, kw in calls if p.endswith("instance_transfer"))
+    # 50 * 0.43 = 21.50 cost + 1.00 buffer - 5.00 on hand = 17.50 -> 175000 centicents
+    assert transfer["amount"] == 175_000
+    assert transfer["source_exchange_shard"] == 3 and transfer["destination_exchange_shard"] == 0
+
+
+def test_kalshi_order_reraises_when_no_shard_can_cover(monkeypatch) -> None:
+    import requests
+
+    client = KalshiClient(api_key_id="k", private_key_path=None)
+
+    def fake_request(method: str, path: str, **kw: Any) -> dict[str, Any]:
+        if path == "/portfolio/events/orders":
+            raise requests.HTTPError('400 POST: {"error":{"code":"insufficient_balance"}}')
+        if path.startswith("/markets/"):
+            return {"market": {"exchange_index": 0}}
+        if path == "/portfolio/balance":
+            return {"balance_breakdown": [
+                {"exchange_index": 0, "balance": "1.0000"},
+                {"exchange_index": 3, "balance": "2.0000"},
+            ]}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(client, "request", fake_request)
+    with pytest.raises(requests.HTTPError, match="insufficient_balance"):
+        client.create_event_order(ticker="KXNFL-1", side="bid", count="50.00", price="0.4300")
+
+
 def test_kalshi_cancel_and_get_order_routes(monkeypatch) -> None:
     client = KalshiClient(api_key_id="k", private_key_path=None)
     calls: list[tuple[str, str, dict[str, Any]]] = []
