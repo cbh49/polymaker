@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -170,9 +170,12 @@ def kalshi_ticker_team(ticker: str) -> str | None:
     return match.group(1)
 
 
-def _label_team_score(key: str, full_name: str, abbr: str) -> int:
+def _label_team_score(
+    key: str, full_name: str, abbr: str, canon: Callable[[str], str] | None = None
+) -> int:
+    canon = canon or canonical_abbr
     name = normalize_text(full_name)
-    can = canonical_abbr(abbr)
+    can = canon(abbr)
     abbr_key = normalize_text(can)
     nick = name.split()[-1] if name else ""
     city = " ".join(name.split()[:-1]) if name else ""
@@ -199,19 +202,26 @@ def match_team_side(
     away_name: str = "",
     home_name: str = "",
     team_abbr: str | None = None,
+    canon: Callable[[str], str] | None = None,
+    name_of: Callable[[str], str] | None = None,
 ) -> str | None:
-    """Map a Kalshi team label onto away/home for a known game."""
+    """Map a Kalshi team label onto away/home for a known game.
+
+    `canon` / `name_of` default to NFL abbreviations and names.
+    """
+    canon = canon or canonical_abbr
+    name_of = name_of or team_name
     if team_abbr:
-        can = canonical_abbr(team_abbr)
-        if can == canonical_abbr(away_abbr):
+        can = canon(team_abbr)
+        if can == canon(away_abbr):
             return "away"
-        if can == canonical_abbr(home_abbr):
+        if can == canon(home_abbr):
             return "home"
     key = normalize_text(label)
     if not key:
         return None
-    away_score = _label_team_score(key, away_name or team_name(away_abbr), away_abbr)
-    home_score = _label_team_score(key, home_name or team_name(home_abbr), home_abbr)
+    away_score = _label_team_score(key, away_name or name_of(away_abbr), away_abbr, canon)
+    home_score = _label_team_score(key, home_name or name_of(home_abbr), home_abbr, canon)
     if away_score > home_score and away_score > 0:
         return "away"
     if home_score > away_score and home_score > 0:
@@ -298,6 +308,8 @@ def kalshi_spread_contract(
     home_abbr: str,
     away_name: str = "",
     home_name: str = "",
+    canon: Callable[[str], str] | None = None,
+    name_of: Callable[[str], str] | None = None,
 ) -> tuple[float | None, str | None]:
     """Return (home spread, yes side) for a Kalshi margin contract.
 
@@ -321,6 +333,8 @@ def kalshi_spread_contract(
         away_name=away_name,
         home_name=home_name,
         team_abbr=str(team_abbr) if team_abbr else None,
+        canon=canon,
+        name_of=name_of,
     )
     if side == "home":
         return -float(margin), "home"

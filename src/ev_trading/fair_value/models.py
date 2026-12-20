@@ -9,7 +9,7 @@ DistributionType = Literal["normal", "poisson", "nbinom"]
 DevigMethod = Literal["multiplicative", "shin"]
 VenueName = Literal["kalshi", "polymarket"]
 SideName = Literal["yes", "no", "over", "under", "home", "away"]
-SigmaSource = Literal["fitted", "fallback", "key_numbers"]
+SigmaSource = Literal["fitted", "fallback", "key_numbers", "normal_margin"]
 VetoReason = Literal[
     "fit_quality_too_low",
     "fallback_sigma_extrapolation",

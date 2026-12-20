@@ -81,6 +81,19 @@ def cover_prob(home_line: float, mu: float, *, conditional_push: bool) -> float:
     return strict
 
 
+def translate_cover_normal(prob: float, from_line: float, to_line: float, sigma: float) -> float:
+    """Shift a cover probability along a Normal margin with no key numbers.
+
+    Moving the home line from `from_line` to `to_line` moves the cover z-score
+    by (to_line − from_line) / σ.
+    """
+    if abs(from_line - to_line) <= 1e-9 or sigma <= 0:
+        return min(max(float(prob), 0.0), 1.0)
+    p = min(max(float(prob), 0.001), 0.999)
+    unit = NormalDist()
+    return unit.cdf(unit.inv_cdf(p) + (to_line - from_line) / sigma)
+
+
 def translate_cover(prob: float, from_line: float, to_line: float) -> float:
     """Move a de-vigged cover probability from the book line to a strict venue line."""
     if abs(from_line - to_line) <= 1e-9:

@@ -970,6 +970,9 @@ def _attach_player_props(
     props_index: dict[tuple[str, str, str], dict[str, Any]] | None,
     cache: dict[str, dict[str, Any] | None],
 ) -> None:
+    if league == "NBA":
+        dest["player_props"] = build_player_props(moneyline_event)
+        return
     if league != "NFL":
         return
     dates: list[date] = []

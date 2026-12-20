@@ -1,0 +1,10 @@
+[Unit]
+Description=NFL +EV X table Thu/Sat/Sun at 08:00 Pacific
+
+[Timer]
+OnCalendar=Thu,Sat,Sun *-*-* 08:00:00 America/Los_Angeles
+Persistent=true
+Unit=polymaker-ev-table-nfl.service
+
+[Install]
+WantedBy=timers.target

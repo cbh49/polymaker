@@ -179,6 +179,9 @@ class FairValueConfig(BaseModel):
     max_book_venue_lag_seconds: float = 600.0
     # Off-strike spreads wider than this are not translated (key-number span).
     spread_max_translation_points: float = 3.0
+    # NFL margins cluster on 3/7/…; other leagues translate on a plain Normal
+    # with default_sigma["spread"].
+    spread_key_numbers: bool = True
     # Last pre-kickoff window that counts as the closing line.
     clv_window_minutes: float = 15.0
     line_delta_scale: float = 15.0

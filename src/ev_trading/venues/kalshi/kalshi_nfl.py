@@ -98,6 +98,8 @@ def _clean_title(title: str) -> str:
     ):
         if title.endswith(suffix):
             return title[: -len(suffix)]
+    if ": " in title:
+        return title.split(": ", 1)[0]
     return title
 
 
@@ -147,7 +149,7 @@ def ticker_team_abbr(ticker: str) -> str | None:
     return match.group(1)
 
 
-def _game_line_record(market: dict[str, Any], line_type: GameLineType) -> dict[str, Any]:
+def _game_line_record(market: dict[str, Any], line_type: str) -> dict[str, Any]:
     yes_sub = market.get("yes_sub_title") or ""
     record: dict[str, Any] = {
         "ticker": market.get("ticker"),
@@ -186,7 +188,7 @@ def _player_from_subtitle(yes_sub_title: str) -> str:
     return yes_sub_title.strip()
 
 
-def _player_prop_record(market: dict[str, Any], prop_type: PlayerPropType) -> dict[str, Any]:
+def _player_prop_record(market: dict[str, Any], prop_type: str) -> dict[str, Any]:
     yes_sub = str(market.get("yes_sub_title") or "")
     return {
         "ticker": market.get("ticker"),
@@ -283,9 +285,25 @@ def _summarize_game(game: dict[str, Any]) -> str:
 
 def fetch_nfl_week(client: KalshiClient) -> list[dict[str, Any]]:
     """Pull open events for each NFL series and group markets by game."""
+    return fetch_series_games(
+        client,
+        game_line_series=GAME_LINE_SERIES,
+        player_prop_series=PLAYER_PROP_SERIES,
+        moneyline_series="KXNFLGAME",
+    )
+
+
+def fetch_series_games(
+    client: KalshiClient,
+    *,
+    game_line_series: dict[str, str],
+    player_prop_series: dict[str, str],
+    moneyline_series: str,
+) -> list[dict[str, Any]]:
+    """Pull open events for each series and group markets by game."""
     games: dict[str, dict[str, Any]] = {}
 
-    for series_ticker in NFL_SERIES_TICKERS:
+    for series_ticker in (*game_line_series, *player_prop_series):
         series = client.get_series(series_ticker)
         if series is None:
             print(f"skip {series_ticker}: series not found", file=sys.stderr)
@@ -301,9 +319,9 @@ def fetch_nfl_week(client: KalshiClient) -> list[dict[str, Any]]:
             file=sys.stderr,
         )
 
-        is_game_line = series_ticker in GAME_LINE_SERIES
-        line_type = GAME_LINE_SERIES.get(series_ticker)
-        prop_type = PLAYER_PROP_SERIES.get(series_ticker)
+        is_game_line = series_ticker in game_line_series
+        line_type = game_line_series.get(series_ticker)
+        prop_type = player_prop_series.get(series_ticker)
 
         for event in events:
             event_ticker = str(event.get("event_ticker") or "")
@@ -323,7 +341,7 @@ def fetch_nfl_week(client: KalshiClient) -> list[dict[str, Any]]:
             )
 
             # Prefer the moneyline event ticker / title as the canonical game identity.
-            if series_ticker == "KXNFLGAME":
+            if series_ticker == moneyline_series:
                 game["event_ticker"] = event_ticker
                 game["title"] = _clean_title(str(event.get("title") or game["title"]))
                 if event.get("sub_title"):

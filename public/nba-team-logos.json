@@ -1,0 +1,182 @@
+{
+  "Atlanta Hawks": {
+    "abbr": "ATL",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/atl.png",
+    "primary_color": "#E03A3E",
+    "secondary_color": "#C1D32F"
+  },
+  "Boston Celtics": {
+    "abbr": "BOS",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/bos.png",
+    "primary_color": "#007A33",
+    "secondary_color": "#BA9653"
+  },
+  "Brooklyn Nets": {
+    "abbr": "BKN",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/bkn.png",
+    "primary_color": "#000000",
+    "secondary_color": "#FFFFFF"
+  },
+  "Charlotte Hornets": {
+    "abbr": "CHA",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/cha.png",
+    "primary_color": "#1D1160",
+    "secondary_color": "#00788C"
+  },
+  "Chicago Bulls": {
+    "abbr": "CHI",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/chi.png",
+    "primary_color": "#CE1141",
+    "secondary_color": "#000000"
+  },
+  "Cleveland Cavaliers": {
+    "abbr": "CLE",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/cle.png",
+    "primary_color": "#860038",
+    "secondary_color": "#FDBB30"
+  },
+  "Dallas Mavericks": {
+    "abbr": "DAL",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/dal.png",
+    "primary_color": "#00538C",
+    "secondary_color": "#B8C4CA"
+  },
+  "Denver Nuggets": {
+    "abbr": "DEN",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/den.png",
+    "primary_color": "#0E2240",
+    "secondary_color": "#FEC524"
+  },
+  "Detroit Pistons": {
+    "abbr": "DET",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/det.png",
+    "primary_color": "#C8102E",
+    "secondary_color": "#1D42BA"
+  },
+  "Golden State Warriors": {
+    "abbr": "GSW",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/gs.png",
+    "primary_color": "#1D428A",
+    "secondary_color": "#FFC72C"
+  },
+  "Houston Rockets": {
+    "abbr": "HOU",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/hou.png",
+    "primary_color": "#CE1141",
+    "secondary_color": "#000000"
+  },
+  "Indiana Pacers": {
+    "abbr": "IND",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/ind.png",
+    "primary_color": "#002D62",
+    "secondary_color": "#FDBB30"
+  },
+  "Los Angeles Clippers": {
+    "abbr": "LAC",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/lac.png",
+    "primary_color": "#C8102E",
+    "secondary_color": "#1D428A"
+  },
+  "Los Angeles Lakers": {
+    "abbr": "LAL",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/lal.png",
+    "primary_color": "#552583",
+    "secondary_color": "#FDB927"
+  },
+  "Memphis Grizzlies": {
+    "abbr": "MEM",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/mem.png",
+    "primary_color": "#5D76A9",
+    "secondary_color": "#12173F"
+  },
+  "Miami Heat": {
+    "abbr": "MIA",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/mia.png",
+    "primary_color": "#98002E",
+    "secondary_color": "#F9A01B"
+  },
+  "Milwaukee Bucks": {
+    "abbr": "MIL",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/mil.png",
+    "primary_color": "#00471B",
+    "secondary_color": "#EEE1C6"
+  },
+  "Minnesota Timberwolves": {
+    "abbr": "MIN",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/min.png",
+    "primary_color": "#0C2340",
+    "secondary_color": "#236192"
+  },
+  "New Orleans Pelicans": {
+    "abbr": "NOP",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/no.png",
+    "primary_color": "#0C2340",
+    "secondary_color": "#C8102E"
+  },
+  "New York Knicks": {
+    "abbr": "NYK",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/ny.png",
+    "primary_color": "#006BB6",
+    "secondary_color": "#F58426"
+  },
+  "Oklahoma City Thunder": {
+    "abbr": "OKC",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/okc.png",
+    "primary_color": "#007AC1",
+    "secondary_color": "#EF3B24"
+  },
+  "Orlando Magic": {
+    "abbr": "ORL",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/orl.png",
+    "primary_color": "#0077C0",
+    "secondary_color": "#C4CED4"
+  },
+  "Philadelphia 76ers": {
+    "abbr": "PHI",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/phi.png",
+    "primary_color": "#006BB6",
+    "secondary_color": "#ED174C"
+  },
+  "Phoenix Suns": {
+    "abbr": "PHX",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/phx.png",
+    "primary_color": "#1D1160",
+    "secondary_color": "#E56020"
+  },
+  "Portland Trail Blazers": {
+    "abbr": "POR",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/por.png",
+    "primary_color": "#E03A3E",
+    "secondary_color": "#000000"
+  },
+  "Sacramento Kings": {
+    "abbr": "SAC",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/sac.png",
+    "primary_color": "#5A2D81",
+    "secondary_color": "#63727A"
+  },
+  "San Antonio Spurs": {
+    "abbr": "SAS",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/sa.png",
+    "primary_color": "#C4CED4",
+    "secondary_color": "#000000"
+  },
+  "Toronto Raptors": {
+    "abbr": "TOR",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/tor.png",
+    "primary_color": "#CE1141",
+    "secondary_color": "#000000"
+  },
+  "Utah Jazz": {
+    "abbr": "UTA",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/utah.png",
+    "primary_color": "#002B5C",
+    "secondary_color": "#F9A01B"
+  },
+  "Washington Wizards": {
+    "abbr": "WAS",
+    "logo_url": "https://a.espncdn.com/i/teamlogos/nba/500/wsh.png",
+    "primary_color": "#002B5C",
+    "secondary_color": "#E31837"
+  }
+}

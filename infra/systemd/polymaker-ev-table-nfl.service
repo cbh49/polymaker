@@ -1,0 +1,11 @@
+[Unit]
+Description=Post the NFL top-10 +EV table to X
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/polymaker
+EnvironmentFile=/etc/polymaker.env
+TimeoutStartSec=10min
+ExecStart=/usr/bin/docker compose -f /opt/polymaker/infra/docker-compose.yml run --rm ev-table --league nfl

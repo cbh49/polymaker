@@ -62,6 +62,8 @@ systemctl daemon-reload
 systemctl enable --now polymaker-monitor.service
 systemctl enable --now polymaker-sharp.timer
 systemctl enable --now polymaker-ev.timer
+systemctl enable --now polymaker-ev-nba.timer
+systemctl enable --now polymaker-ev-table-nba.timer polymaker-ev-table-nfl.timer
 systemctl start polymaker-sharp.service || true
 echo BOOTSTRAP_OK
 systemctl is-active polymaker-monitor || true

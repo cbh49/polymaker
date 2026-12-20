@@ -81,6 +81,8 @@ PLAYER_PROPS_EVENT_RE = _PLAYER_PROPS_EVENT_RE
 PLAYER_PROP_SLUG_RE = _PLAYER_PROP_SLUG_RE
 
 # Gamma `sportsMarketType` → our prop type. Yardage boards are Over/Under ladders.
+# NBA props are nested in the game event itself (`nba-was-bkn-2026-12-20-points-
+# julius-randle-23pt5`, Yes = over), not in a sibling `-player-props` event.
 PLAYER_PROP_TYPE_MAP: dict[str, str] = {
     "passing_yards": "passing_yards",
     "receiving_yards": "receiving_yards",
@@ -90,6 +92,12 @@ PLAYER_PROP_TYPE_MAP: dict[str, str] = {
     "yards_from_scrimmage": "rushing_receiving_yards",
     "anytime_touchdowns": "anytime_td",
     "two_plus_touchdowns": "2plus_td",
+    "points": "points",
+    "rebounds": "rebounds",
+    "assists": "assists",
+    "threes": "threes",
+    "steals": "steals",
+    "blocks": "blocks",
 }
 _SLUG_CODE_TO_PROP_TYPE: dict[str, str] = {
     "pyd": "passing_yards",

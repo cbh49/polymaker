@@ -1,0 +1,10 @@
+[Unit]
+Description=NBA +EV X table daily at 10:00 Pacific
+
+[Timer]
+OnCalendar=*-*-* 10:00:00 America/Los_Angeles
+Persistent=true
+Unit=polymaker-ev-table-nba.service
+
+[Install]
+WantedBy=timers.target

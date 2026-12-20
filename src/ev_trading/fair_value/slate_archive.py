@@ -1,7 +1,7 @@
-"""Publish each day's scored NFL rows without rewriting the first quote.
+"""Publish each day's scored NFL/NBA rows without rewriting the first quote.
 
 Tradable venue sides and informational book rows go to
-``nfl_ev_slate:YYYY-MM-DD``. A later refresh keeps the earlier
+``{league}_ev_slate:YYYY-MM-DD``. A later refresh keeps the earlier
 ``books_quoted_at`` for an alert key that is already stored.
 """
 
@@ -49,8 +49,9 @@ VENUE_FIELDS = (
 )
 
 
-def slate_report_type(day: str) -> str:
-    return f"{SLATE_PREFIX}:{day}"
+def slate_report_type(day: str, league: str = "nfl") -> str:
+    prefix = SLATE_PREFIX if league == "nfl" else f"{league}_ev_slate"
+    return f"{prefix}:{day}"
 
 
 def eastern_day(value: str | None) -> str | None:
@@ -70,21 +71,21 @@ def eastern_day(value: str | None) -> str | None:
     return parsed.astimezone(EASTERN).date().isoformat()
 
 
-def venue_alert_key(row: dict[str, Any]) -> str | None:
+def venue_alert_key(row: dict[str, Any], league: str = "nfl") -> str | None:
     venue = str(row.get("venue") or "").strip()
     market = str(row.get("ticker") or row.get("market_id") or "").strip()
     side = str(row.get("side") or "").strip().lower()
     if not venue or not market or not side:
         return None
-    return f"nfl-ev|{venue}|{market}|{side}"
+    return f"{league}-ev|{venue}|{market}|{side}"
 
 
-def book_alert_key(row: dict[str, Any]) -> str:
+def book_alert_key(row: dict[str, Any], league: str = "nfl") -> str:
     line = row.get("book_line")
     line_text = "" if line is None else str(line)
     return "|".join(
         [
-            "nfl-ev",
+            f"{league}-ev",
             "book",
             str(row.get("matchup") or ""),
             str(row.get("player") or ""),
@@ -114,7 +115,7 @@ def _book_side(row: dict[str, Any]) -> str:
     return "over" if positive else "under"
 
 
-def rows_from_report(report: FairValueReport) -> list[dict[str, Any]]:
+def rows_from_report(report: FairValueReport, league: str = "nfl") -> list[dict[str, Any]]:
     """Venue contracts plus book rows, each tagged with a population."""
     payload = report.to_dict()
     kickoff_by_matchup: dict[str, str] = {}
@@ -131,7 +132,7 @@ def rows_from_report(report: FairValueReport) -> list[dict[str, Any]]:
         for raw in bucket:
             if not isinstance(raw, dict):
                 continue
-            key = venue_alert_key(raw)
+            key = venue_alert_key(raw, league)
             if not key:
                 continue
             matchup = str(raw.get("matchup") or "")
@@ -153,7 +154,7 @@ def rows_from_report(report: FairValueReport) -> list[dict[str, Any]]:
         if side == "away" and isinstance(line, (int, float)) and not isinstance(line, bool):
             line = -float(line)
         stored = {
-            "alertKey": book_alert_key({**raw, "side": side}),
+            "alertKey": book_alert_key({**raw, "side": side}, league),
             "population": "book",
             "market": raw.get("market"),
             "matchup": matchup or None,
@@ -230,7 +231,7 @@ def _existing_rows(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
-def publish_slate(report: FairValueReport) -> int:
+def publish_slate(report: FairValueReport, league: str = "nfl") -> int:
     """Upsert one report per Eastern slate day. Returns how many days were posted."""
     from polymaker.trading.convex_trades import ConvexTradeClient
 
@@ -238,10 +239,10 @@ def publish_slate(report: FairValueReport) -> int:
     if not client.configured:
         return 0
     fallback = eastern_day(report.generated_at)
-    grouped = group_by_slate_day(rows_from_report(report), fallback_day=fallback)
+    grouped = group_by_slate_day(rows_from_report(report, league), fallback_day=fallback)
     posted = 0
     for day, incoming in sorted(grouped.items()):
-        report_type = slate_report_type(day)
+        report_type = slate_report_type(day, league)
         merged = merge_slate_rows(_existing_rows(client.get_report(report_type)), incoming)
         client.publish_snapshot(
             prediction_date=day,

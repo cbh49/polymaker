@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from ev_trading.fair_value.config import FairValueConfig
@@ -13,22 +14,21 @@ from ev_trading.fair_value.ev_alerts import (
     CARD_BOOKS,
     BookQuote,
     SportsbookEvAlert,
+    _kalshi_side_ask,
     build_alert,
     convex_body_for_alert,
     format_american,
-    _kalshi_side_ask,
     format_bet_title,
     format_ev_message,
-    format_ev_tweet,
     is_heavy_favorite,
-    pick_x_alert,
     post_ev_alerts,
     select_sportsbook_alerts,
+    sent_cache_path,
 )
 from ev_trading.fair_value.models import BookPoint, InformationalRow
 from ev_trading.fair_value.pipeline import _fair_at_line, _info_rows, _ou_points, process_slate
-from ev_trading.fair_value.tradable_pricer import venue_traded_price
 from ev_trading.fair_value.report import FairValueReport
+from ev_trading.fair_value.tradable_pricer import venue_traded_price
 
 
 def _ou_book(odds_over: int, odds_under: int, line: float = 29.5) -> dict[str, float | int]:
@@ -281,7 +281,7 @@ def test_process_slate_both_sides_and_alert_threshold() -> None:
     assert all(r.raw_edge >= 0.05 for r in over)
 
 
-def test_discord_embed_and_tweet_copy() -> None:
+def test_discord_embed_and_message_copy() -> None:
     alert = SportsbookEvAlert(
         market="Kaelon Black rushing_yards",
         matchup="PIT @ NE",
@@ -302,18 +302,12 @@ def test_discord_embed_and_tweet_copy() -> None:
     assert embed["image"]["url"] == "attachment://ev_play.png"
     names = {f["name"] for f in embed["fields"]}
     assert {"PLAY", "Odds", "Book", "Implied Fair Price"} <= names
-    tweet = format_ev_tweet(alert)
-    assert tweet.startswith("+EV Play🚨")
-    assert "Kaelon Black 30+ Rush Yards" in tweet
-    assert "Odds: +100" in tweet
-    assert "Book: Hard Rock" in tweet
-    assert "Implied Fair Price: -138" in tweet
-    assert "Follow @BretonPicks" in tweet
-    assert "#Gambling𝕏 #SportsBettingX" in tweet
-    assert len(tweet) <= 280
     discord = format_ev_message(alert)
-    assert "Follow @BretonPicks" not in discord
-    assert "#Gambling𝕏" not in discord
+    assert discord.startswith("+EV Play🚨")
+    assert "Kaelon Black 30+ Rush Yards" in discord
+    assert "Odds: +100" in discord
+    assert "Book: Hard Rock" in discord
+    assert "Implied Fair Price: -138" in discord
     assert "#SportsBettingX" not in discord
     assert "footer" not in embed
 
@@ -371,7 +365,7 @@ def test_select_skips_heavy_favorites() -> None:
     assert [r.book for r in picked] == ["hardrock"]
 
 
-def test_kalshi_tweet_uses_american_odds() -> None:
+def test_kalshi_message_uses_american_odds() -> None:
     alert = SportsbookEvAlert(
         market="Kaelon Black rushing_yards",
         matchup="PIT @ NE",
@@ -387,63 +381,54 @@ def test_kalshi_tweet_uses_american_odds() -> None:
         n_books=4,
         quotes=(BookQuote(book="kalshi", odds=150, line=29.5),),
     )
-    tweet = format_ev_tweet(alert)
-    assert "Book: Kalshi" in tweet
-    assert "Odds: +150" in tweet
+    message = format_ev_message(alert)
+    assert "Book: Kalshi" in message
+    assert "Odds: +150" in message
     embed = build_embed(alert)
     assert embed["fields"][2]["value"] == "Kalshi"
 
 
-def _full_quotes(*, missing: str | None = None) -> tuple[BookQuote, ...]:
-    odds = {
-        "draftkings": -110.0,
-        "fanduel": -115.0,
-        "mgm": 108.0,
-        "hardrock": 100.0,
-        "caesars": -112.0,
-        "betrivers": -108.0,
-        "kalshi": 150.0,
-        "polymarket": 144.0,
-    }
-    return tuple(
-        BookQuote(book=name, odds=None if name == missing else odds[name], line=29.5)
-        for name in CARD_BOOKS
+_BASE_ALERT = SportsbookEvAlert(
+    market="Kaelon Black rushing_yards",
+    matchup="PIT @ NE",
+    player="Kaelon Black",
+    stat="rushing_yards",
+    side="over",
+    book="hardrock",
+    book_line=29.5,
+    book_odds=100,
+    book_prob=0.5,
+    fair_prob=0.58,
+    raw_edge=0.08,
+    n_books=6,
+)
+
+
+def test_alert_key_prefixes_non_nfl_leagues_only() -> None:
+    assert _BASE_ALERT.alert_key(day="2026-12-20") == (
+        "2026-12-20|pit @ ne|kaelon black|rushing_yards|over|29.5|hardrock"
     )
-
-
-def _alert(*, book: str, edge: float, quotes: tuple[BookQuote, ...]) -> SportsbookEvAlert:
-    return SportsbookEvAlert(
-        market="Kaelon Black rushing_yards",
-        matchup="PIT @ NE",
-        player="Kaelon Black",
-        stat="rushing_yards",
-        side="over",
-        book=book,
-        book_line=29.5,
-        book_odds=100,
-        book_prob=0.5,
-        fair_prob=0.58,
-        raw_edge=edge,
-        n_books=6,
-        quotes=quotes,
+    nba = replace(
+        _BASE_ALERT,
+        book="kalshi",
+        league="nba",
+        market="Stephen Curry points",
+        matchup="GSW @ BOS",
+        player="Stephen Curry",
+        stat="points",
+        book_line=25.5,
     )
+    assert nba.alert_key(day="2026-12-20").startswith("nba|2026-12-20|gsw @ bos|stephen curry|points")
+    assert nba.title == "Stephen Curry 26+ Points"
+    assert sent_cache_path("nfl").name == ".ev_alerts_sent.json"
+    assert sent_cache_path("nba").name == ".ev_alerts_sent_nba.json"
 
 
-def test_full_odds_grid_requires_all_eight() -> None:
-    complete = _alert(book="hardrock", edge=0.08, quotes=_full_quotes())
-    incomplete = _alert(book="hardrock", edge=0.20, quotes=_full_quotes(missing="caesars"))
-    assert complete.has_full_odds_grid() is True
-    assert incomplete.has_full_odds_grid() is False
-    assert _alert(book="hardrock", edge=0.08, quotes=_full_quotes()[:6]).has_full_odds_grid() is False
-
-
-def test_pick_x_alert_takes_highest_edge_complete_card() -> None:
-    incomplete_high = _alert(book="mgm", edge=0.20, quotes=_full_quotes(missing="polymarket"))
-    complete_low = _alert(book="hardrock", edge=0.08, quotes=_full_quotes())
-    complete_high = _alert(book="kalshi", edge=0.12, quotes=_full_quotes())
-    picked = pick_x_alert([incomplete_high, complete_low, complete_high])
-    assert picked is complete_high
-    assert pick_x_alert([incomplete_high]) is None
+def test_nba_total_title_uses_nba_team_names() -> None:
+    title = format_bet_title(
+        player=None, stat="total", side="under", line=221.5, matchup="GS @ BOS", league="nba"
+    )
+    assert title == "Golden State Warriors vs Boston Celtics Under 221.5"
 
 
 def test_build_alert_includes_venue_quotes() -> None:
@@ -492,9 +477,7 @@ def test_build_alert_includes_venue_quotes() -> None:
     assert by_book["polymarket"].odds == float(
         prob_to_american(venue_traded_price(0.41, "polymarket"))
     )
-    tweet = format_ev_tweet(alert)
-    assert "Book: Kalshi" in tweet
-    assert len(tweet) <= 280
+    assert "Book: Kalshi" in format_ev_message(alert)
 
 
 def test_card_grid_walks_off_strike_books_to_title_line() -> None:
@@ -641,7 +624,7 @@ def test_convex_body_skips_started_games() -> None:
     assert convex_body_for_alert(alert, {"games": []}, posted_at=kickoff - 1, day="2026-09-19") is None
 
 
-def test_post_ev_alerts_tweets_only_highest_full_grid(monkeypatch, tmp_path: Path) -> None:
+def test_post_ev_alerts_discord_and_convex_without_tweets(monkeypatch, tmp_path: Path) -> None:
     payload = {
         "games": [
             {
@@ -727,31 +710,40 @@ def test_post_ev_alerts_tweets_only_highest_full_grid(monkeypatch, tmp_path: Pat
     )
     discords: list[str] = []
     tweets: list[str] = []
+    convex: list[str] = []
 
     monkeypatch.setattr(
         "ev_trading.fair_value.alert_card.render_alert_card",
         lambda alert, png, **kwargs: png,
     )
-    monkeypatch.setattr(
-        "ev_trading.fair_value.discord_ev_alerts.post_ev_discord",
-        lambda alert, png, **kwargs: discords.append(alert.title) or {"posted": 1, "reason": "ok"},
-    )
+
+    def fake_discord(alert, png, **kwargs):
+        discords.append(alert.title)
+        # Discord down for one card: Convex must still get it for the daily X table.
+        if alert.player == "Other Guy":
+            return {"posted": 0, "reason": "http_error"}
+        return {"posted": 1, "reason": "ok"}
+
+    monkeypatch.setattr("ev_trading.fair_value.discord_ev_alerts.post_ev_discord", fake_discord)
     monkeypatch.setattr(
         "polymaker.x_client.post_tweet",
         lambda text, **kwargs: tweets.append(text) or type("Tweet", (), {"url": "https://x.test/1"})(),
     )
     monkeypatch.setattr("ev_trading.fair_value.ev_alerts.x_ev_posts_enabled", lambda: True)
+    monkeypatch.setattr(
+        "ev_trading.fair_value.ev_alerts.publish_ev_opportunity",
+        lambda alert, payload, **kwargs: convex.append(alert.title) or {"ok": True, "inserted": True},
+    )
 
     summary = post_ev_alerts(
         report,
         odds_path,
-        dry_run=True,
+        dry_run=False,
         cache_path=tmp_path / "sent.json",
         out_dir=tmp_path / "cards",
     )
     assert summary["posted"] == 3
     assert len(discords) == 3
-    assert len(tweets) == 1
-    assert "Kaelon Black 30+ Rush Yards" in tweets[0]
-    assert "Book: Kalshi" in tweets[0]
-    assert "Other Guy" not in tweets[0]
+    assert tweets == []
+    assert len(convex) == 3
+    assert any(title.startswith("Other Guy") for title in convex)

@@ -1,10 +1,10 @@
-"""Join RotoWire, Kalshi, and Polymarket NFL odds onto each game and player market.
+"""Join RotoWire, Kalshi, and Polymarket NFL or NBA odds onto each game and player market.
 
 Sportsbooks stay listed individually. Kalshi and Polymarket contribute one main line
 per market — the alternate closest to the sportsbook consensus number.
 
 Usage:
-  python aggregate_nfl_odds.py
+  python aggregate_nfl_odds.py [--league nba]
 """
 
 from __future__ import annotations
@@ -22,13 +22,9 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from ev_trading.fair_value.freshness import kickoff_iso  # noqa: E402
+from ev_trading.leagues import NFL, LeagueSpec, get_league  # noqa: E402
 from ev_trading.nfl_odds import (  # noqa: E402
-    CANONICAL_PROP_TYPES,
-    ROTOWIRE_PROP_TO_CANONICAL,
-    YARDAGE_PROP_TYPES,
     american_to_implied_prob,
-    canonical_abbr,
-    game_key,
     is_dst_name,
     kalshi_mid,
     kalshi_spread_contract,
@@ -42,7 +38,6 @@ from ev_trading.nfl_odds import (  # noqa: E402
     pick_closest,
     pick_closest_to_even,
     player_initial_key,
-    team_name,
 )
 
 DEFAULT_GAME_ODDS = SCRIPT_DIR / "nfl_game_odds.json"
@@ -52,6 +47,17 @@ DEFAULT_POLYMARKET = (
     SCRIPT_DIR.parents[2] / "data-aggregation" / "output" / "polymarket_nfl_odds.json"
 )
 DEFAULT_OUT = SCRIPT_DIR / "nfl_aggregated_odds.json"
+
+NBA_DEFAULTS = {
+    "game_odds": SCRIPT_DIR / "nba_game_odds.json",
+    "player_props": SCRIPT_DIR / "nba_player_props.json",
+    "kalshi": SCRIPT_DIR.parent / "venues" / "kalshi" / "nba_day_markets.json",
+    "polymarket": SCRIPT_DIR.parents[2]
+    / "data-aggregation"
+    / "output"
+    / "polymarket_nba_odds.json",
+    "out": SCRIPT_DIR / "nba_aggregated_odds.json",
+}
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -152,7 +158,9 @@ def _poly_mid_from_side(side: dict[str, Any] | None) -> float | None:
     return american_to_implied_prob(side.get("line"))
 
 
-def load_rotowire_games(payload: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+def load_rotowire_games(
+    payload: dict[str, Any], league: LeagueSpec = NFL
+) -> dict[tuple[str, str], dict[str, Any]]:
     out: dict[tuple[str, str], dict[str, Any]] = {}
     for period in payload.get("periods") or []:
         if period.get("period") != "game":
@@ -160,7 +168,7 @@ def load_rotowire_games(payload: dict[str, Any]) -> dict[tuple[str, str], dict[s
         for game in period.get("games") or []:
             away = game.get("away") or {}
             home = game.get("home") or {}
-            key = game_key(str(away.get("abbr") or ""), str(home.get("abbr") or ""))
+            key = league.game_key(str(away.get("abbr") or ""), str(home.get("abbr") or ""))
             if key[0] and key[1]:
                 out[key] = game
     return out
@@ -168,12 +176,13 @@ def load_rotowire_games(payload: dict[str, Any]) -> dict[tuple[str, str], dict[s
 
 def load_rotowire_props(
     payload: dict[str, Any],
+    league: LeagueSpec = NFL,
 ) -> dict[str, list[dict[str, Any]]]:
     """gameID → list of canonical player-prop rows with books."""
     by_game: dict[str, list[dict[str, Any]]] = {}
     for market in payload.get("markets") or []:
         prop = str(market.get("prop") or "")
-        canonical = ROTOWIRE_PROP_TO_CANONICAL.get(prop)
+        canonical = league.rotowire_prop_to_canonical.get(prop)
         if canonical is None:
             continue
         for player in market.get("players") or []:
@@ -202,10 +211,33 @@ def load_rotowire_props(
     return by_game
 
 
+_KALSHI_MONTHS = {
+    m: i
+    for i, m in enumerate(
+        ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"),
+        start=1,
+    )
+}
+
+
+def kalshi_event_day(event_ticker: str) -> str | None:
+    """KXNBAGAME-26DEC20WASBKN → 2026-12-20."""
+    _, _, rest = (event_ticker or "").partition("-")
+    if len(rest) < 7:
+        return None
+    month = _KALSHI_MONTHS.get(rest[2:5].upper())
+    if month is None or not rest[:2].isdigit() or not rest[5:7].isdigit():
+        return None
+    return f"20{rest[:2]}-{month:02d}-{rest[5:7]}"
+
+
 def load_kalshi_games(
     payload: dict[str, Any],
     slate_keys: set[tuple[str, str]] | None = None,
+    league: LeagueSpec = NFL,
+    slate_days: dict[tuple[str, str], str] | None = None,
 ) -> tuple[dict[tuple[str, str], dict[str, Any]], int]:
+    """Key Kalshi games by matchup. With `slate_days`, other-day repeats are skipped."""
     out: dict[tuple[str, str], dict[str, Any]] = {}
     skipped = 0
     for game in payload.get("games") or []:
@@ -213,22 +245,45 @@ def load_kalshi_games(
         if parsed is None:
             skipped += 1
             continue
-        key = game_key(*parsed)
+        key = league.game_key(*parsed)
         if slate_keys is not None and key not in slate_keys:
+            skipped += 1
+            continue
+        want = (slate_days or {}).get(key)
+        day = kalshi_event_day(str(game.get("event_ticker") or ""))
+        if want and day and day != want:
             skipped += 1
             continue
         out[key] = game
     return out, skipped
 
 
+def _slate_day(game: dict[str, Any]) -> str:
+    return str(game.get("date") or game.get("start_time") or "")[:10]
+
+
 def load_polymarket_games(
     payload: dict[str, Any],
+    league: LeagueSpec = NFL,
+    slate_days: dict[tuple[str, str], str] | None = None,
 ) -> dict[tuple[str, str], dict[str, Any]]:
+    """Key Polymarket games by matchup.
+
+    NBA teams meet several times inside the scraper's ±7-day window, so when
+    `slate_days` is given the event on the sportsbook game's day wins.
+    """
     out: dict[tuple[str, str], dict[str, Any]] = {}
     for game in payload.get("games") or []:
-        key = game_key(str(game.get("away_abbr") or ""), str(game.get("home_abbr") or ""))
-        if key[0] and key[1]:
-            out[key] = game
+        key = league.game_key(str(game.get("away_abbr") or ""), str(game.get("home_abbr") or ""))
+        if not (key[0] and key[1]):
+            continue
+        want = (slate_days or {}).get(key)
+        prior = out.get(key)
+        if want and prior is not None and _slate_day(prior) == want:
+            continue
+        if want and prior is not None and _slate_day(game) != want:
+            continue
+        out[key] = game
     return out
 
 
@@ -264,6 +319,7 @@ def _build_moneyline(
     home_abbr: str,
     away_name: str,
     home_name: str,
+    league: LeagueSpec = NFL,
 ) -> dict[str, Any] | None:
     books: dict[str, Any] = {}
     for name, entry in ((rw or {}).get("books") or {}).items():
@@ -289,6 +345,8 @@ def _build_moneyline(
             home_name=home_name,
             team_abbr=market.get("team_abbr")
             or kalshi_ticker_team(str(market.get("ticker") or "")),
+            canon=league.canonical_abbr,
+            name_of=league.team_name,
         )
         if side:
             kalshi_ml[side] = _kalshi_price(market)
@@ -324,6 +382,7 @@ def _build_spread(
     home_abbr: str,
     away_name: str,
     home_name: str,
+    league: LeagueSpec = NFL,
 ) -> dict[str, Any] | None:
     books: dict[str, Any] = {}
     home_lines: list[float] = []
@@ -354,6 +413,8 @@ def _build_spread(
             home_abbr=home_abbr,
             away_name=away_name,
             home_name=home_name,
+            canon=league.canonical_abbr,
+            name_of=league.team_name,
         )
         if home_line is None or yes_side not in {"home", "away"}:
             continue
@@ -518,12 +579,13 @@ def _build_total(
 
 def _player_lookup(
     rows: list[dict[str, Any]],
+    league: LeagueSpec = NFL,
 ) -> tuple[dict[str, dict[str, Any]], dict[tuple[str, str], list[str]]]:
     by_norm: dict[str, dict[str, Any]] = {}
     by_initial: dict[tuple[str, str], list[str]] = {}
     for row in rows:
         name = str(row.get("player") or "")
-        if is_dst_name(name):
+        if league.filters_dst and is_dst_name(name):
             continue
         key = normalize_player_name(name)
         if not key:
@@ -541,8 +603,9 @@ def _resolve_player(
     name: str,
     by_norm: dict[str, dict[str, Any]],
     by_initial: dict[tuple[str, str], list[str]],
+    league: LeagueSpec = NFL,
 ) -> str | None:
-    if is_dst_name(name):
+    if league.filters_dst and is_dst_name(name):
         return None
     key = normalize_player_name(name)
     if key in by_norm:
@@ -601,9 +664,11 @@ def _build_player_props(
     rw_props: list[dict[str, Any]],
     kalshi: dict[str, Any] | None,
     poly: dict[str, Any] | None,
+    league: LeagueSpec = NFL,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
-    by_norm, by_initial = _player_lookup(rw_props)
+    prop_types = league.canonical_prop_types
+    by_norm, by_initial = _player_lookup(rw_props, league)
 
     def _ensure(
         norm: str, *, name: str, prop_type: str, meta: dict[str, Any] | None = None
@@ -612,12 +677,14 @@ def _build_player_props(
         row = grouped.get(key)
         if row is None:
             source = meta or {}
+            # `meta` is the player's first RotoWire row, which may be a different stat.
+            same_stat = str(source.get("type") or "") == prop_type
             row = {
                 "player": source.get("player") or name,
                 "playerID": source.get("playerID"),
                 "team": source.get("team"),
                 "type": prop_type,
-                "books": dict(source.get("books") or {}),
+                "books": dict(source.get("books") or {}) if same_stat else {},
             }
             grouped[key] = row
         return row
@@ -633,9 +700,9 @@ def _build_player_props(
     for market in (kalshi or {}).get("player_props") or []:
         name = str(market.get("player") or "")
         prop_type = str(market.get("type") or "")
-        if prop_type not in CANONICAL_PROP_TYPES:
+        if prop_type not in prop_types:
             continue
-        norm = _resolve_player(name, by_norm, by_initial)
+        norm = _resolve_player(name, by_norm, by_initial, league)
         if not norm:
             continue
         kalshi_by_key.setdefault((norm, prop_type), []).append(market)
@@ -646,11 +713,11 @@ def _build_player_props(
     for market in (poly or {}).get("player_props") or []:
         name = str(market.get("player") or "")
         prop_type = str(market.get("type") or "")
-        if prop_type not in CANONICAL_PROP_TYPES:
+        if prop_type not in prop_types:
             continue
-        if is_dst_name(name):
+        if league.filters_dst and is_dst_name(name):
             continue
-        norm = _resolve_player(name, by_norm, by_initial)
+        norm = _resolve_player(name, by_norm, by_initial, league)
         if not norm:
             continue
         poly_by_key.setdefault((norm, prop_type), []).append(market)
@@ -669,13 +736,13 @@ def _build_player_props(
 
         kalshi_picked = _select_alt(
             kalshi_alts,
-            consensus if prop_type in YARDAGE_PROP_TYPES else None,
+            consensus if prop_type in league.line_prop_types else None,
             line_key="line",
             mid_of=lambda m: kalshi_mid(m.get("yes_bid"), m.get("yes_ask")),
         )
         poly_picked = _select_alt(
             poly_alts,
-            consensus if prop_type in YARDAGE_PROP_TYPES else None,
+            consensus if prop_type in league.line_prop_types else None,
             line_key="line",
             mid_of=lambda m: _as_float(m.get("over")),
         )
@@ -703,18 +770,22 @@ def _build_player_props(
 
 
 def _team_fields(
-    rw: dict[str, Any] | None, poly: dict[str, Any] | None, abbr: str, side: str
+    rw: dict[str, Any] | None,
+    poly: dict[str, Any] | None,
+    abbr: str,
+    side: str,
+    league: LeagueSpec = NFL,
 ) -> dict[str, Any]:
     if rw:
         blob = rw.get(side) or {}
         return {
-            "team": blob.get("team") or team_name(abbr),
-            "abbr": canonical_abbr(str(blob.get("abbr") or abbr)),
+            "team": blob.get("team") or league.team_name(abbr),
+            "abbr": league.canonical_abbr(str(blob.get("abbr") or abbr)),
             "nickname": blob.get("nickname"),
         }
     return {
-        "team": (poly or {}).get(side) or team_name(abbr),
-        "abbr": canonical_abbr(abbr),
+        "team": (poly or {}).get(side) or league.team_name(abbr),
+        "abbr": league.canonical_abbr(abbr),
     }
 
 
@@ -725,10 +796,11 @@ def build_game(
     kalshi: dict[str, Any] | None,
     poly: dict[str, Any] | None,
     rw_props: list[dict[str, Any]],
+    league: LeagueSpec = NFL,
 ) -> dict[str, Any]:
     away_abbr, home_abbr = key
-    away = _team_fields(rw, poly, away_abbr, "away")
-    home = _team_fields(rw, poly, home_abbr, "home")
+    away = _team_fields(rw, poly, away_abbr, "away", league)
+    home = _team_fields(rw, poly, home_abbr, "home", league)
     away_name = str(away.get("team") or "")
     home_name = str(home.get("team") or "")
     date = None
@@ -749,6 +821,7 @@ def build_game(
                 home_abbr=home_abbr,
                 away_name=away_name,
                 home_name=home_name,
+                league=league,
             ),
             "spread": _build_spread(
                 rw,
@@ -758,11 +831,12 @@ def build_game(
                 home_abbr=home_abbr,
                 away_name=away_name,
                 home_name=home_name,
+                league=league,
             ),
             "total": _build_total(rw, kalshi, poly),
         }
     )
-    player_props, prop_stats = _build_player_props(rw_props, kalshi, poly)
+    player_props, prop_stats = _build_player_props(rw_props, kalshi, poly, league)
     matchup = f"{away['abbr']} @ {home['abbr']}"
     if poly and poly.get("matchup"):
         matchup = str(poly["matchup"])
@@ -787,10 +861,31 @@ def aggregate_nfl_slate(
     kalshi: dict[str, Any],
     polymarket: dict[str, Any],
 ) -> dict[str, Any]:
-    rw_games = load_rotowire_games(game_odds)
-    rw_props = load_rotowire_props(player_props)
-    kalshi_games, kalshi_skipped = load_kalshi_games(kalshi, slate_keys=set(rw_games) or None)
-    poly_games = load_polymarket_games(polymarket)
+    return aggregate_slate(game_odds, player_props, kalshi, polymarket, league=NFL)
+
+
+def aggregate_slate(
+    game_odds: dict[str, Any],
+    player_props: dict[str, Any],
+    kalshi: dict[str, Any],
+    polymarket: dict[str, Any],
+    *,
+    league: LeagueSpec | str = NFL,
+) -> dict[str, Any]:
+    league = get_league(league)
+    rw_games = load_rotowire_games(game_odds, league)
+    rw_props = load_rotowire_props(player_props, league)
+    # NFL keeps one game per matchup in its weekly window; NBA repeats
+    # matchups across the ±7-day venue windows, so pin venues to the book's day.
+    slate_days = (
+        {key: str(game.get("gameDate") or "")[:10] for key, game in rw_games.items()}
+        if league is not NFL
+        else None
+    )
+    kalshi_games, kalshi_skipped = load_kalshi_games(
+        kalshi, slate_keys=set(rw_games) or None, league=league, slate_days=slate_days
+    )
+    poly_games = load_polymarket_games(polymarket, league, slate_days=slate_days)
 
     keys = list(rw_games)
     if not keys:
@@ -807,6 +902,7 @@ def aggregate_nfl_slate(
             kalshi=kalshi_games.get(key),
             poly=poly_games.get(key),
             rw_props=rw_props.get(game_id, []),
+            league=league,
         )
         stats = built.pop("_prop_stats")
         for name, count in stats.items():
@@ -825,6 +921,7 @@ def aggregate_nfl_slate(
 
     return {
         "generated_at": datetime.now(UTC).isoformat(),
+        "league": league.key,
         "game_count": len(games),
         "kalshi_games_skipped": kalshi_skipped,
         "prop_stats": prop_stats,
@@ -844,20 +941,32 @@ def aggregate_nfl_slate(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Aggregate NFL sportsbook + Kalshi + Polymarket odds"
+        description="Aggregate sportsbook + Kalshi + Polymarket odds"
     )
-    parser.add_argument("--game-odds", type=Path, default=DEFAULT_GAME_ODDS)
-    parser.add_argument("--player-props", type=Path, default=DEFAULT_PLAYER_PROPS)
-    parser.add_argument("--kalshi", type=Path, default=DEFAULT_KALSHI)
-    parser.add_argument("--polymarket", type=Path, default=DEFAULT_POLYMARKET)
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--league", choices=("nfl", "nba"), default="nfl")
+    parser.add_argument("--game-odds", type=Path, default=None)
+    parser.add_argument("--player-props", type=Path, default=None)
+    parser.add_argument("--kalshi", type=Path, default=None)
+    parser.add_argument("--polymarket", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
+    defaults = NBA_DEFAULTS if args.league == "nba" else {
+        "game_odds": DEFAULT_GAME_ODDS,
+        "player_props": DEFAULT_PLAYER_PROPS,
+        "kalshi": DEFAULT_KALSHI,
+        "polymarket": DEFAULT_POLYMARKET,
+        "out": DEFAULT_OUT,
+    }
+    for name, default in defaults.items():
+        if getattr(args, name) is None:
+            setattr(args, name, default)
 
-    result = aggregate_nfl_slate(
+    result = aggregate_slate(
         _load_json(args.game_odds),
         _load_json(args.player_props),
         _load_json(args.kalshi),
         _load_json(args.polymarket),
+        league=args.league,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

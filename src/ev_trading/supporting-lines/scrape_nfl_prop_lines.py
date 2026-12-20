@@ -1,12 +1,18 @@
-"""Scrape all NFL player prop lines from RotoWire.
+"""Scrape all NFL or NBA player prop lines from RotoWire.
 
-Source: https://www.rotowire.com/betting/nfl/player-props.php
+Sources:
+  https://www.rotowire.com/betting/nfl/player-props.php
+  https://www.rotowire.com/betting/nba/player-props.php
+
+Both pages embed one `prop = "..."; const propName = "..."` block per market
+with the same `{book}_{prop}` / `Over` / `Under` row keys.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,8 +21,16 @@ import requests
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 OUTPUT_PATH = SCRIPT_DIR / "nfl_player_props.json"
+OUTPUT_PATHS = {
+    "nfl": OUTPUT_PATH,
+    "nba": SCRIPT_DIR / "nba_player_props.json",
+}
 
 URL = "https://www.rotowire.com/betting/nfl/player-props.php"
+URLS = {
+    "nfl": URL,
+    "nba": "https://www.rotowire.com/betting/nba/player-props.php",
+}
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -69,11 +83,22 @@ PROP_BLOCK_RE = re.compile(
 )
 
 
-def normalize_team_name(team_name: str | None) -> str | None:
+def _team_mapping(league: str) -> dict[str, str]:
+    if league == "nba":
+        src = Path(__file__).resolve().parents[2]
+        if str(src) not in sys.path:
+            sys.path.insert(0, str(src))
+        from ev_trading.nba_odds import ABBR_ALIASES, TEAM_ABBR_TO_NAME
+
+        return {alias: TEAM_ABBR_TO_NAME[abbr] for alias, abbr in ABBR_ALIASES.items()}
+    return TEAM_NAME_MAPPING
+
+
+def normalize_team_name(team_name: str | None, league: str = "nfl") -> str | None:
     if not team_name:
         return team_name
     cleaned = team_name.replace("@", "").strip()
-    return TEAM_NAME_MAPPING.get(cleaned, cleaned)
+    return _team_mapping(league).get(cleaned, cleaned)
 
 
 def convert_float(value: Any) -> float | None:
@@ -90,11 +115,12 @@ def convert_int(value: Any) -> int | None:
         return None
 
 
-def fetch_page() -> str:
-    response = requests.get(URL, headers=HEADERS, timeout=30)
+def fetch_page(league: str = "nfl") -> str:
+    response = requests.get(URLS[league], headers=HEADERS, timeout=30)
     if response.status_code != 200:
         raise RuntimeError(
-            f"Failed to fetch NFL player props. Status code: {response.status_code}"
+            f"Failed to fetch {league.upper()} player props. "
+            f"Status code: {response.status_code}"
         )
     return response.text
 
@@ -205,7 +231,7 @@ def parse_book_quote(item: dict[str, Any], book: str, prop_id: str) -> dict[str,
     return None
 
 
-def build_player(item: dict[str, Any], prop_id: str) -> dict[str, Any]:
+def build_player(item: dict[str, Any], prop_id: str, league: str = "nfl") -> dict[str, Any]:
     books: dict[str, Any] = {}
     for book in discover_books(item, prop_id):
         quote = parse_book_quote(item, book, prop_id)
@@ -216,8 +242,8 @@ def build_player(item: dict[str, Any], prop_id: str) -> dict[str, Any]:
         "name": item.get("name"),
         "firstName": item.get("firstName"),
         "lastName": item.get("lastName"),
-        "team": normalize_team_name(item.get("team")),
-        "opponent": normalize_team_name(item.get("opp", "")),
+        "team": normalize_team_name(item.get("team"), league),
+        "opponent": normalize_team_name(item.get("opp", ""), league),
         "playerID": item.get("playerID"),
         "gameID": item.get("gameID"),
         "playerLink": item.get("playerLink"),
@@ -225,11 +251,11 @@ def build_player(item: dict[str, Any], prop_id: str) -> dict[str, Any]:
     }
 
 
-def scrape_all_props(html: str) -> list[dict[str, Any]]:
+def scrape_all_props(html: str, league: str = "nfl") -> list[dict[str, Any]]:
     markets: list[dict[str, Any]] = []
     for prop_id, prop_name in discover_props(html):
         rows = extract_prop_rows(html, prop_id)
-        players = [build_player(item, prop_id) for item in rows if item.get("name")]
+        players = [build_player(item, prop_id, league) for item in rows if item.get("name")]
         markets.append(
             {
                 "prop": prop_id,
@@ -248,23 +274,25 @@ def save_json(payload: dict[str, Any], path: Path = OUTPUT_PATH) -> Path:
     return path
 
 
-def main() -> Path:
-    html = fetch_page()
-    markets = scrape_all_props(html)
+def main(league: str = "nfl") -> Path:
+    league = league.strip().lower()
+    html = fetch_page(league)
+    markets = scrape_all_props(html, league)
     payload = {
-        "source": URL,
+        "source": URLS[league],
+        "league": league,
         "scraped_at": datetime.now(UTC).isoformat(),
         "market_count": len(markets),
         "player_row_count": sum(int(m["count"]) for m in markets),
         "markets": markets,
     }
-    out = save_json(payload)
+    out = save_json(payload, OUTPUT_PATHS[league])
     print(
-        f"Saved {payload['market_count']} markets "
+        f"Saved {payload['market_count']} {league.upper()} markets "
         f"({payload['player_row_count']} player rows) to {out}"
     )
     return out
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else "nfl")

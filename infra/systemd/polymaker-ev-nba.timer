@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Polymaker NBA EV pipeline every 30 minutes
+
+[Timer]
+OnBootSec=7min
+OnCalendar=*:15/30
+Persistent=true
+Unit=polymaker-ev-nba.service
+
+[Install]
+WantedBy=timers.target

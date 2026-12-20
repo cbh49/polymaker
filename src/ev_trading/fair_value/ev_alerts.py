@@ -1,8 +1,8 @@
-"""Select sportsbook + Kalshi/Polymarket +EV rows (>= 5pp vs consensus) and post Discord + X cards.
+"""Select sportsbook + Kalshi/Polymarket +EV rows (>= 5pp vs consensus) and post Discord cards.
 
-Discord gets every new card. X gets at most one per run, and only when all eight
-odds slots (6 sportsbooks + Kalshi + Polymarket) are filled; the highest-edge
-complete card wins.
+Discord gets every new card in real time, and each card is logged to Convex
+`evOpportunities`. X does not get per-card posts; `daily_ev_table` posts one
+top-10 table per league per day from that Convex log.
 """
 
 from __future__ import annotations
@@ -34,7 +34,8 @@ from ev_trading.fair_value.tradable_pricer import (
     polymarket_side_ask,
     venue_traded_price,
 )
-from ev_trading.nfl_odds import TEAM_ABBR_TO_NAME, canonical_abbr, game_start_ms
+from ev_trading.leagues import get_league
+from ev_trading.nfl_odds import game_start_ms
 
 PREDICTION_VENUES = frozenset({"kalshi", "polymarket"})
 
@@ -52,6 +53,11 @@ PUBLIC_DIR = _BOT_ROOT / "public"
 PAGE_TZ = ZoneInfo("America/Los_Angeles")
 DEFAULT_CACHE = _BOT_ROOT / "output" / "ev" / ".ev_alerts_sent.json"
 DEFAULT_CARD_DIR = _BOT_ROOT / "output" / "ev" / "alert_cards"
+
+
+def sent_cache_path(league: str = "nfl") -> Path:
+    # Separate files: the NFL and NBA timers run concurrently.
+    return DEFAULT_CACHE if league == "nfl" else DEFAULT_CACHE.with_name(f".ev_alerts_sent_{league}.json")
 
 BOOK_LOGOS: dict[str, str] = {
     "draftkings": "DraftKings.png",
@@ -117,6 +123,18 @@ STAT_SHORT: dict[str, str] = {
     "anytime_td": "Anytime TD",
     "first_td": "First TD",
     "2plus_td": "2+ TDs",
+    "points": "Points",
+    "rebounds": "Rebounds",
+    "assists": "Assists",
+    "threes": "Threes",
+    "pts_reb_ast": "Pts+Reb+Ast",
+    "pts_reb": "Pts+Reb",
+    "pts_ast": "Pts+Ast",
+    "reb_ast": "Reb+Ast",
+    "steals": "Steals",
+    "blocks": "Blocks",
+    "stl_blk": "Stl+Blk",
+    "turnovers": "Turnovers",
     "total": "Total",
     "spread": "Spread",
     "moneyline": "ML",
@@ -166,18 +184,18 @@ def book_logo_path(book: str, *, public_dir: Path | None = None) -> Path | None:
     return path if path.is_file() else None
 
 
-def parse_matchup_abbrs(matchup: str) -> tuple[str, str] | None:
+def parse_matchup_abbrs(matchup: str, league: str = "nfl") -> tuple[str, str] | None:
     text = (matchup or "").replace(" vs ", " @ ").replace(" VS ", " @ ")
     if "@" not in text:
         return None
     away, home = (p.strip().upper() for p in text.split("@", 1))
     if not away or not home:
         return None
-    return canonical_abbr(away), canonical_abbr(home)
+    return get_league(league).game_key(away, home)
 
 
-def team_full_name(abbr: str) -> str:
-    return TEAM_ABBR_TO_NAME.get(canonical_abbr(abbr), abbr)
+def team_full_name(abbr: str, league: str = "nfl") -> str:
+    return get_league(league).team_name(abbr)
 
 
 def _signed_line(value: float) -> str:
@@ -200,8 +218,9 @@ def format_bet_title(
     side: str,
     line: float | None,
     matchup: str,
+    league: str = "nfl",
 ) -> str:
-    abbrs = parse_matchup_abbrs(matchup)
+    abbrs = parse_matchup_abbrs(matchup, league)
     away, home = abbrs if abbrs else ("AWAY", "HOME")
     key = (stat or "").strip().lower()
     side_key = (side or "").strip().lower()
@@ -220,7 +239,7 @@ def format_bet_title(
     if key == "total":
         game = ""
         if abbrs:
-            game = f"{team_full_name(away)} vs {team_full_name(home)} "
+            game = f"{team_full_name(away, league)} vs {team_full_name(home, league)} "
         if line is None:
             return f"{game}Total".strip()
         if side_key == "under":
@@ -269,6 +288,7 @@ class SportsbookEvAlert:
     raw_edge: float
     n_books: int
     quotes: tuple[BookQuote, ...] = field(default_factory=tuple)
+    league: str = "nfl"
 
     @property
     def edge_pct(self) -> float:
@@ -282,6 +302,7 @@ class SportsbookEvAlert:
             side=self.side,
             line=self.book_line,
             matchup=self.matchup,
+            league=self.league,
         )
 
     @property
@@ -296,15 +317,9 @@ class SportsbookEvAlert:
         line = f"{self.book_line:g}" if self.book_line is not None else ""
         player = (self.player or "").strip().lower()
         book = (self.book or "").strip().lower()
-        return (f"{day}|{self.matchup}|{player}|{self.stat}|{self.side}|{line}|{book}").lower()
-
-    def has_full_odds_grid(self) -> bool:
-        """True when every card slot (6 books + Kalshi + Polymarket) has odds."""
-        by_book = {canonical_book(q.book): q for q in self.quotes}
-        return all(
-            (quote := by_book.get(name)) is not None and quote.odds is not None
-            for name in CARD_BOOKS
-        )
+        key = f"{day}|{self.matchup}|{player}|{self.stat}|{self.side}|{line}|{book}".lower()
+        # NFL keeps the unprefixed key so existing sent-cache and Convex rows still dedupe.
+        return key if self.league == "nfl" else f"{self.league}|{key}"
 
 
 class SentCache:
@@ -336,7 +351,7 @@ def pacific_today_iso() -> str:
 
 
 def x_ev_posts_enabled() -> bool:
-    """X_EV_POSTS=0 disables. Unset posts when X credentials are present."""
+    """Gate for the daily X table. X_EV_POSTS=0 disables; unset posts when credentials exist."""
     explicit = _flag("X_EV_POSTS")
     if explicit in {"0", "false", "no", "off"}:
         return False
@@ -428,14 +443,6 @@ def select_sportsbook_alerts(
         winners.append(pool[0])
     winners.sort(key=lambda r: r.raw_edge, reverse=True)
     return winners
-
-
-def pick_x_alert(alerts: list[SportsbookEvAlert]) -> SportsbookEvAlert | None:
-    """At most one tweet per run: full 8-book grid, highest raw edge."""
-    complete = [alert for alert in alerts if alert.has_full_odds_grid()]
-    if not complete:
-        return None
-    return max(complete, key=lambda alert: alert.raw_edge)
 
 
 def _find_game(payload: dict[str, Any], matchup: str) -> dict[str, Any] | None:
@@ -763,6 +770,7 @@ def build_alert(
     *,
     tolerance: float = 0.26,
     cfg: FairValueConfig | None = None,
+    league: str = "nfl",
 ) -> SportsbookEvAlert | None:
     odds = _display_odds(row)
     if odds is None:
@@ -790,29 +798,18 @@ def build_alert(
         raw_edge=row.raw_edge,
         n_books=row.n_books,
         quotes=tuple(quotes),
+        league=league,
     )
 
 
-CTA = "Follow @BretonPicks to get up to date opportunities of +EV plays!"
-HASHTAGS = "#Gambling𝕏 #SportsBettingX"
-
-
-def format_ev_message(alert: SportsbookEvAlert, *, promo: bool = False) -> str:
-    """Play copy. Promo CTA/hashtags are X-only."""
-    body = (
+def format_ev_message(alert: SportsbookEvAlert) -> str:
+    return (
         f"+EV Play🚨\n\n"
         f"{alert.title}\n"
         f"Odds: {format_american(alert.book_odds)}\n"
         f"Book: {book_label(alert.book)}\n"
         f"Implied Fair Price: {format_american(float(alert.fair_american))}"
     )
-    if not promo:
-        return body
-    return f"{body}\n\n{CTA}\n{HASHTAGS}"
-
-
-def format_ev_tweet(alert: SportsbookEvAlert) -> str:
-    return format_ev_message(alert, promo=True)
 
 
 def _load_aggregated(path: Path) -> dict[str, Any]:
@@ -844,12 +841,12 @@ def convex_body_for_alert(
     start_time = game_start_ms(game)
     if start_time is None or start_time <= posted_at:
         return None
-    abbrs = parse_matchup_abbrs(alert.matchup)
+    abbrs = parse_matchup_abbrs(alert.matchup, alert.league)
     away, home = abbrs if abbrs else ("AWAY", "HOME")
     player = (alert.player or "").strip()
     body: dict[str, Any] = {
         "alertKey": alert.alert_key(day=day or pacific_today_iso()),
-        "league": "nfl",
+        "league": alert.league,
         "title": alert.title,
         "matchup": alert.matchup,
         "awayAbbr": away,
@@ -906,8 +903,9 @@ def post_ev_alerts(
     cache_path: Path | None = None,
     out_dir: Path | None = None,
     config: FairValueConfig | None = None,
+    league: str = "nfl",
 ) -> dict[str, Any]:
-    """Render +EV cards and post to Discord and X. Never raises to the caller."""
+    """Render +EV cards, post to Discord, and log each to Convex. Never raises to the caller."""
     load_env()
     cfg = config or FairValueConfig()
     books_floor = min_books if min_books is not None else cfg.min_books_hard_floor
@@ -921,11 +919,11 @@ def post_ev_alerts(
         alerts: list[SportsbookEvAlert] = []
         for row in winners:
             alert = build_alert(
-                row, payload, tolerance=cfg.same_strike_line_tolerance, cfg=cfg
+                row, payload, tolerance=cfg.same_strike_line_tolerance, cfg=cfg, league=league
             )
             if alert is not None:
                 alerts.append(alert)
-        cache = SentCache(cache_path or DEFAULT_CACHE)
+        cache = SentCache(cache_path or sent_cache_path(league))
         day = pacific_today_iso()
         fresh = [a for a in alerts if a.alert_key(day=day) not in cache.keys]
         skipped = len(alerts) - len(fresh)
@@ -935,16 +933,9 @@ def post_ev_alerts(
 
         from ev_trading.fair_value.alert_card import render_alert_card
         from ev_trading.fair_value.discord_ev_alerts import post_ev_discord
-        from polymaker.x_client import credentials_ready, post_tweet
 
         card_dir = out_dir or DEFAULT_CARD_DIR
         card_dir.mkdir(parents=True, exist_ok=True)
-        tweet_ok = x_ev_posts_enabled() and (dry_run or credentials_ready())
-        x_alert = pick_x_alert(fresh) if tweet_ok else None
-        if tweet_ok and x_alert is None and fresh:
-            print("EV alerts: X skipped (no card with all 8 odds).")
-        elif not tweet_ok and not dry_run:
-            print("EV alerts: X skipped (X_EV_POSTS off or missing credentials).")
         posted = 0
         for alert in fresh:
             key = alert.alert_key(day=day)
@@ -956,39 +947,26 @@ def post_ev_alerts(
                 continue
 
             discord = post_ev_discord(alert, png, dry_run=dry_run)
-            tweeted = False
-            if tweet_ok and alert is x_alert:
-                try:
-                    result = post_tweet(
-                        format_ev_tweet(alert),
-                        media_paths=[png],
-                        dry_run=dry_run,
-                        allow_text_fallback=False,
-                    )
-                    tweeted = True
-                    print(f"EV alert tweeted: {result.url}")
-                except Exception as exc:  # noqa: BLE001
-                    print(f"EV alert tweet failed ({alert.title}): {exc}", flush=True)
+            # The daily X table reads Convex, so log the card even if Discord failed.
+            convex: dict[str, Any] = {}
+            if not dry_run:
+                convex = publish_ev_opportunity(alert, payload, day=day)
+                if convex.get("ok"):
+                    print(f"EV alert convex: {alert.title} inserted={convex.get('inserted')}")
+                elif convex.get("reason") == "started_or_no_kickoff":
+                    print(f"EV alert convex skipped ({alert.title}): game started or no kickoff")
+                elif convex.get("reason") == "convex_unconfigured":
+                    print("EV alerts: Convex skipped (CONVEX_HTTP_URL / token missing).")
+                else:
+                    print(f"EV alert convex skipped ({alert.title}): {convex.get('reason')}")
 
-            if dry_run or discord.get("posted") or tweeted:
+            if dry_run or discord.get("posted") or convex.get("ok"):
                 cache.keys.add(key)
                 posted += 1
-                if not dry_run:
-                    convex = publish_ev_opportunity(alert, payload, day=day)
-                    if convex.get("ok"):
-                        print(
-                            f"EV alert convex: {alert.title} inserted={convex.get('inserted')}"
-                        )
-                    elif convex.get("reason") == "started_or_no_kickoff":
-                        print(f"EV alert convex skipped ({alert.title}): game started or no kickoff")
-                    elif convex.get("reason") == "convex_unconfigured":
-                        print("EV alerts: Convex skipped (CONVEX_HTTP_URL / token missing).")
-                    else:
-                        print(f"EV alert convex skipped ({alert.title}): {convex.get('reason')}")
             print(
                 f"EV alert {alert.title} @ {book_label(alert.book)} "
                 f"{format_american(alert.book_odds)} edge={alert.edge_pct:+.2f}pp "
-                f"discord={discord.get('reason', 'ok')} x={'ok' if tweeted else 'skip'}"
+                f"discord={discord.get('reason', 'ok')}"
             )
         cache.save()
         return {"posted": posted, "skipped": skipped, "reason": "ok"}

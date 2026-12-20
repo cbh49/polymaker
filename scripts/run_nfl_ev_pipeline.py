@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Refresh NFL odds from every source, then print tradable Kalshi/Polymarket +EV.
+"""Refresh NFL or NBA odds from every source, then print tradable Kalshi/Polymarket +EV.
 
   uv run python scripts/run_nfl_ev_pipeline.py
+  uv run python scripts/run_nfl_ev_pipeline.py --league nba
 
-Odds scoring and Discord/X cards always run. Kalshi and Polymarket buys are
+NBA writes nba_* files next to the NFL ones, scores with config/fair_value_nba.json,
+and never trades (--trade is ignored). Odds scoring and Discord cards always run. Kalshi and Polymarket buys are
 paused until ``ev_trading.fair_value.order_placement.ENABLED`` is True.
 With that flag on, execution is dry-run until --live or POLYMAKER_LIVE=1:
 
@@ -23,9 +25,9 @@ Steps:
   4. Polymarket NFL odds → data-aggregation/output/polymarket_nfl_odds.json
   5. Join               → supporting-lines/nfl_aggregated_odds.json
   6. Fair-value report  → output/ev/nfl_fair_value.json
-  7. Sportsbook/Kalshi/Polymarket +EV >= 5pp → Discord cards (all) + at most one
-     X graphic if all 8 odds are filled (DISCORD_EV_WEBHOOK_URL / X_EV_POSTS)
-     and Convex `evOpportunities` (CONVEX_HTTP_URL) for the dashboard board.
+  7. Sportsbook/Kalshi/Polymarket +EV >= 5pp → Discord cards (DISCORD_EV_WEBHOOK_URL)
+     and Convex `evOpportunities` (CONVEX_HTTP_URL). X gets one daily top-10 table
+     from scripts/post_daily_ev_table.py instead of per-card posts.
   8. Optional: buy `tradable` rows on Kalshi and/or Polymarket ($10 each).
      Paused while order_placement.ENABLED is False.
 
@@ -57,22 +59,23 @@ from ev_trading.fair_value.ev_selection import (
     DEFAULT_MIN_CONFIDENCE,
     DEFAULT_MIN_PRICE,
 )
-from ev_trading.nfl_refresh import REPORT_OUT, run_nfl_refresh
+from ev_trading.nfl_refresh import LEAGUE_PATHS, league_paths, run_league_refresh
 from polymaker.trading.convex_trades import live_trading_enabled
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Refresh NFL sportsbook + Kalshi + Polymarket odds and find +EV"
+        description="Refresh NFL/NBA sportsbook + Kalshi + Polymarket odds and find +EV"
     )
+    parser.add_argument("--league", choices=sorted(LEAGUE_PATHS), default="nfl")
     parser.add_argument("--skip-books", action="store_true", help="keep existing RotoWire JSON")
     parser.add_argument("--skip-kalshi", action="store_true", help="keep existing Kalshi JSON")
     parser.add_argument("--skip-poly", action="store_true", help="keep existing Polymarket JSON")
     parser.add_argument("--report-only", action="store_true", help="skip all scrapes; score current aggregate")
     parser.add_argument("--no-report", action="store_true", help="refresh + aggregate only, skip EV tables")
     parser.add_argument("--sequential", action="store_true", help="scrape sources one at a time")
-    parser.add_argument("--config", default="config/fair_value.json")
-    parser.add_argument("--out", default=str(REPORT_OUT), help="JSON report path")
+    parser.add_argument("--config", default=None, help="fair-value config (default: per league)")
+    parser.add_argument("--out", default=None, help="JSON report path (default: per league)")
     parser.add_argument("--quiet", action="store_true", help="skip console tables")
     parser.add_argument(
         "--trade",
@@ -114,14 +117,21 @@ def main() -> int:
     parser.add_argument(
         "--no-alerts",
         action="store_true",
-        help="skip Discord/X +EV cards (sportsbooks, Kalshi, Polymarket)",
+        help="skip Discord +EV cards (sportsbooks, Kalshi, Polymarket)",
     )
     parser.add_argument(
         "--alerts-dry-run",
         action="store_true",
-        help="render +EV cards and print Discord/X payloads without posting",
+        help="render +EV cards and print Discord payloads without posting",
     )
     args = parser.parse_args()
+
+    paths = league_paths(args.league)
+    args.config = args.config or str(paths.config)
+    args.out = args.out or str(paths.report)
+    if args.league != "nfl" and args.trade:
+        print(f"{args.league.upper()}: --trade ignored (EV buys are NFL-only)")
+        args.trade = None
 
     venues = venues_from_trade_arg(args.trade)
     live = bool(venues) and bool(args.live or live_trading_enabled())
@@ -132,7 +142,8 @@ def main() -> int:
     if args.filled_log and len(venues) > 1:
         parser.error("--filled-log only applies to a single --trade venue, not both")
 
-    result = run_nfl_refresh(
+    result = run_league_refresh(
+        args.league,
         sportsbooks=not args.report_only and not args.skip_books,
         kalshi=not args.report_only and not args.skip_kalshi,
         polymarket=not args.report_only and not args.skip_poly,
@@ -146,6 +157,7 @@ def main() -> int:
     print(f"done in {result.elapsed_s:.1f}s  aggregated={result.aggregated}")
 
     if not args.no_alerts and result.report is not None:
+        from ev_trading.fair_value.config import FairValueConfig
         from ev_trading.fair_value.ev_alerts import post_ev_alerts
 
         try:
@@ -154,6 +166,8 @@ def main() -> int:
                 result.aggregated,
                 dry_run=args.alerts_dry_run,
                 min_edge_pct=DEFAULT_MIN_EDGE_PCT,
+                config=FairValueConfig.load(args.config),
+                league=args.league,
             )
             print(
                 f"EV alerts: posted={summary.get('posted', 0)} "
@@ -168,7 +182,7 @@ def main() -> int:
         if venues and not order_placement.ENABLED:
             print(
                 "EV order placement paused: not buying on "
-                f"{'+'.join(venues)} (analysis + Discord/X still run)"
+                f"{'+'.join(venues)} (analysis + Discord still run)"
             )
         return 0
 

@@ -25,6 +25,10 @@ _BOT_ROOT = Path(__file__).resolve().parents[3]
 TEAM_LOGOS_JSON = PUBLIC_DIR / "nfl-team-logos.json"
 DEFAULT_CACHE = _BOT_ROOT / "output" / "ev" / ".logo-cache"
 
+
+def team_logos_json(league: str = "nfl") -> Path:
+    return PUBLIC_DIR / f"{league}-team-logos.json"
+
 W, H = 1080, 1350
 MARGIN = 36
 BG = (10, 11, 13)
@@ -119,16 +123,17 @@ def _http_get(url: str) -> bytes:
         return bytes(resp.read())
 
 
-def _load_team_logos() -> dict[str, Any]:
-    if not TEAM_LOGOS_JSON.is_file():
+def _load_team_logos(league: str = "nfl") -> dict[str, Any]:
+    path = TEAM_LOGOS_JSON if league == "nfl" else team_logos_json(league)
+    if not path.is_file():
         return {}
-    raw = json.loads(TEAM_LOGOS_JSON.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
     return raw if isinstance(raw, dict) else {}
 
 
-def _fetch_team_logo(abbr: str, *, cache_dir: Path) -> Image.Image | None:
-    logos = _load_team_logos()
-    name = team_full_name(abbr)
+def _fetch_team_logo(abbr: str, *, cache_dir: Path, league: str = "nfl") -> Image.Image | None:
+    logos = _load_team_logos(league)
+    name = team_full_name(abbr, league)
     entry = logos.get(name)
     if not isinstance(entry, dict):
         for row in logos.values():
@@ -140,6 +145,8 @@ def _fetch_team_logo(abbr: str, *, cache_dir: Path) -> Image.Image | None:
     url = str(entry.get("logo_url") or "").strip()
     if not url:
         return None
+    if league != "nfl":
+        cache_dir = cache_dir / league
     cache_dir.mkdir(parents=True, exist_ok=True)
     slug = str(entry.get("abbr") or abbr).lower()
     cache_path = cache_dir / f"{slug}.png"
@@ -209,11 +216,11 @@ def render_alert_card(
     draw.text(((W - tw) // 2, header_top + 28), alert.title, font=title_font, fill=WHITE)
 
     y = header_top + 28 + th + 18
-    abbrs = parse_matchup_abbrs(alert.matchup)
+    abbrs = parse_matchup_abbrs(alert.matchup, alert.league)
     if abbrs:
         away, home = abbrs
-        away_logo = _fetch_team_logo(away, cache_dir=cache)
-        home_logo = _fetch_team_logo(home, cache_dir=cache)
+        away_logo = _fetch_team_logo(away, cache_dir=cache, league=alert.league)
+        home_logo = _fetch_team_logo(home, cache_dir=cache, league=alert.league)
         gap = 36
         at_font = _load_font(36, bold=True)
         at_w, at_h = _text_size(at_font, "@")

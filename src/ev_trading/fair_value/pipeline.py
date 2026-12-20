@@ -1,4 +1,4 @@
-"""Walk aggregated NFL odds JSON and emit a tradable-first fair-value report."""
+"""Walk aggregated NFL/NBA odds JSON and emit a tradable-first fair-value report."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from ev_trading.fair_value.consensus import (
 )
 from ev_trading.fair_value.devig import devig_one_sided, devig_two_way, prob_to_american
 from ev_trading.fair_value.freshness import QuoteTimes, quote_times_for, reference_is_stale
-from ev_trading.fair_value.key_numbers import translate_cover
+from ev_trading.fair_value.key_numbers import translate_cover, translate_cover_normal
 from ev_trading.fair_value.models import (
     BookPoint,
     FittedDistribution,
@@ -49,6 +49,22 @@ _TWO_WAY_STATS = frozenset(
         "passing_tds",
         "rushing_tds",
         "receiving_tds",
+    }
+) | frozenset(
+    {
+        # NBA over/under props.
+        "points",
+        "rebounds",
+        "assists",
+        "threes",
+        "pts_reb_ast",
+        "pts_reb",
+        "pts_ast",
+        "reb_ast",
+        "steals",
+        "blocks",
+        "stl_blk",
+        "turnovers",
     }
 )
 
@@ -915,11 +931,16 @@ def _process_spread(
             return agreement.fair_prob, None, agreement, None, None
         translated: list[float] = []
         weights: list[float] = []
+        spread_sigma = cfg.default_sigma_for("spread")
         for point in points:
             if abs(point.line - home_line) <= cfg.same_strike_line_tolerance:
                 translated.append(point.fair_over)
-            else:
+            elif cfg.spread_key_numbers:
                 translated.append(translate_cover(point.fair_over, point.line, home_line))
+            else:
+                translated.append(
+                    translate_cover_normal(point.fair_over, point.line, home_line, spread_sigma)
+                )
             weights.append(point.weight)
         fair = sum(v * w for v, w in zip(translated, weights, strict=True)) / sum(weights)
         fair = min(max(fair, 0.0), 1.0)
@@ -928,7 +949,8 @@ def _process_spread(
             if abs(mean_line - home_line) > cfg.spread_max_translation_points
             else None
         )
-        return fair, None, agreement, "key_numbers", veto
+        source = "key_numbers" if cfg.spread_key_numbers else "normal_margin"
+        return fair, None, agreement, source, veto
 
     for point in points:
         fair_book, _, _, _, _ = fair_home_at(point.line)
