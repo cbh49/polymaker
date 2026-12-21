@@ -21,12 +21,21 @@ from ev_trading.fair_value.ev_alerts import (
 )
 
 WEBHOOK_ENV = "DISCORD_EV_WEBHOOK_URL"
+LEAGUE_WEBHOOK_ENVS: dict[str, str] = {
+    "nba": "DISCORD_EV_NBA_WEBHOOK_URL",
+}
 COLOR_EV = 0x00E676
 USERNAME = "+EV Plays"
 
 
-def webhook_url_from_env() -> str | None:
+def webhook_url_from_env(league: str | None = None) -> str | None:
     load_env()
+    if league:
+        league_env = LEAGUE_WEBHOOK_ENVS.get(league.strip().lower())
+        if league_env:
+            raw_league = (os.environ.get(league_env) or "").strip()
+            if raw_league and "discord.com/api/webhooks/" in raw_league:
+                return raw_league
     raw = (os.environ.get(WEBHOOK_ENV) or "").strip()
     if raw and "discord.com/api/webhooks/" in raw:
         return raw
@@ -71,7 +80,7 @@ def post_ev_discord(
         print(f"Discord dry-run: {alert.title}")
         return {"posted": 0, "reason": "dry_run"}
 
-    url = webhook_url or webhook_url_from_env()
+    url = webhook_url or webhook_url_from_env(alert.league)
     if not url:
         print("Discord EV: no DISCORD_EV_WEBHOOK_URL (skipping).")
         return {"posted": 0, "reason": "no_webhook"}
