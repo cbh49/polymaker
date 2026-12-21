@@ -51,15 +51,32 @@ class TradeLedger(Protocol):
     def release(self, trade_key_value: str) -> None: ...
 
 
+def ev_source_for_league(league: str) -> str:
+    norm = (league or NFL_EV_LEAGUE).strip().lower() or NFL_EV_LEAGUE
+    return f"{norm}-ev"
+
+
+def ev_trade_key(
+    venue: str,
+    market_id: str,
+    side: str,
+    *,
+    league: str = NFL_EV_LEAGUE,
+) -> str:
+    return f"{ev_source_for_league(league)}|{venue}|{market_id.strip()}|{(side or '').strip().lower()}"
+
+
 def nfl_ev_trade_key(venue: str, market_id: str, side: str) -> str:
-    return f"nfl-ev|{venue}|{market_id.strip()}|{(side or '').strip().lower()}"
+    return ev_trade_key(venue, market_id, side, league=NFL_EV_LEAGUE)
 
 
-def nfl_ev_player_lock_key(
+def ev_player_lock_key(
     kickoff_date: str,
     matchup: str,
     player: str | None,
     stat: str,
+    *,
+    league: str = NFL_EV_LEAGUE,
 ) -> str:
     """Lock key ensuring at most one line per player+stat+game (or game+stat)."""
     import re
@@ -69,8 +86,18 @@ def nfl_ev_player_lock_key(
 
     date_part = str(kickoff_date or "").strip()[:10]
     return (
-        f"nfl-ev-lock|{date_part}|{_norm(matchup)}|{_norm(player)}|{_norm(stat)}"
+        f"{ev_source_for_league(league)}-lock|{date_part}|{_norm(matchup)}|{_norm(player)}|{_norm(stat)}"
     )
+
+
+def nfl_ev_player_lock_key(
+    kickoff_date: str,
+    matchup: str,
+    player: str | None,
+    stat: str,
+) -> str:
+    """Lock key ensuring at most one line per player+stat+game (or game+stat)."""
+    return ev_player_lock_key(kickoff_date, matchup, player, stat, league=NFL_EV_LEAGUE)
 
 
 def venues_from_trade_arg(trade: str | None) -> tuple[str, ...]:
@@ -170,18 +197,21 @@ def claim_nfl_ev(
     matchup: str,
     usd: float,
     payload: dict[str, Any],
+    league: str = NFL_EV_LEAGUE,
     slug: str | None = None,
     condition_id: str | None = None,
     slug_lock_key: str | None = None,
     player_lock_key: str | None = None,
     trade_data: dict[str, Any] | None = None,
 ) -> tuple[list[str], str | None]:
-    """Claim the canonical NFL EV key, then optional slug and player-stat locks."""
-    canonical = nfl_ev_trade_key(venue, market_id, side)
+    """Claim the canonical EV key for `league`, then optional slug and player-stat locks."""
+    league_norm = (league or NFL_EV_LEAGUE).strip().lower() or NFL_EV_LEAGUE
+    source = ev_source_for_league(league_norm)
+    canonical = ev_trade_key(venue, market_id, side, league=league_norm)
     claim = ledger.claim(
         trade_key_value=canonical,
-        league=NFL_EV_LEAGUE,
-        source=NFL_EV_SOURCE,
+        league=league_norm,
+        source=source,
         matchup=matchup,
         side=side,
         usd=usd,
@@ -200,8 +230,8 @@ def claim_nfl_ev(
             continue
         lock = ledger.claim(
             trade_key_value=lock_key,
-            league=NFL_EV_LEAGUE,
-            source=NFL_EV_SOURCE,
+            league=league_norm,
+            source=source,
             matchup=matchup,
             side=side,
             usd=0.0,

@@ -129,9 +129,6 @@ def main() -> int:
     paths = league_paths(args.league)
     args.config = args.config or str(paths.config)
     args.out = args.out or str(paths.report)
-    if args.league != "nfl" and args.trade:
-        print(f"{args.league.upper()}: --trade ignored (EV buys are NFL-only)")
-        args.trade = None
 
     venues = venues_from_trade_arg(args.trade)
     live = bool(venues) and bool(args.live or live_trading_enabled())
@@ -198,6 +195,7 @@ def main() -> int:
     )
 
     maker_cfg = EvMakerConfig(
+        league=args.league,
         usd=args.trade_usd,
         venues=venues,
         min_confidence=args.min_confidence,

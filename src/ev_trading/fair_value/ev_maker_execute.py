@@ -19,9 +19,9 @@ from ev_trading.fair_value.ev_ledger import (
     NFL_EV_LEAGUE,
     TradeLedger,
     claim_nfl_ev,
+    ev_player_lock_key,
+    ev_trade_key,
     live_ledger_block,
-    nfl_ev_player_lock_key,
-    nfl_ev_trade_key,
     poly_slug_lock_key,
     release_keys,
     resolve_ledger,
@@ -95,6 +95,7 @@ DEFAULT_EV_MAKER_FILLS_LOG = _BOT_ROOT / "journal" / "ev_maker_fill_events.jsonl
 
 @dataclass(frozen=True, slots=True)
 class EvMakerConfig:
+    league: str = NFL_EV_LEAGUE
     usd: float = DEFAULT_EV_USD
     venues: tuple[str, ...] = ("kalshi", "polymarket")
     min_confidence: float = DEFAULT_MIN_CONFIDENCE
@@ -356,7 +357,7 @@ async def run_ev_maker_trades_async(
     if not c.dry_run and not order_placement.ENABLED:
         return [
             EvMakerResult(
-                group_key=_group_lock_key(gkey),
+                group_key=_group_lock_key(gkey, league=c.league),
                 venue=str(rows[0].get("venue") or ""),
                 market=str(rows[0].get("market") or ""),
                 market_id=str(rows[0].get("ticker") or rows[0].get("market_id") or ""),
@@ -435,7 +436,7 @@ async def _trade_group(
     gateway: Any,
     ledger: TradeLedger | None,
 ) -> EvMakerResult:
-    lock_key = _group_lock_key(gkey)
+    lock_key = _group_lock_key(gkey, league=cfg.league)
     first = rows[0]
     first_id = str(first.get("ticker") or first.get("market_id") or "")
     first_market = str(first.get("market") or first_id)
@@ -547,6 +548,7 @@ async def _trade_group(
         side=chosen.side,
         matchup=str(chosen.row.get("matchup") or market_label),
         usd=chosen.quote.usd,
+        league=cfg.league,
         slug=slug,
         condition_id=condition_id,
         slug_lock_key=slug_lock,
@@ -737,11 +739,11 @@ async def _place_kalshi_maker(
     rec = RestingOrder(
         venue="kalshi",
         order_id=str(order_id),
-        canonical=nfl_ev_trade_key("kalshi", chosen.market_id, chosen.side),
+        canonical=ev_trade_key("kalshi", chosen.market_id, chosen.side, league=cfg.league),
         limit_price=chosen.quote.limit_price,
         size=chosen.quote.size,
         claimed_keys=list(claimed),
-        league=NFL_EV_LEAGUE,
+        league=cfg.league,
         matchup=str(chosen.row.get("matchup") or market_label),
         side=chosen.side,
         usd=chosen.quote.usd,
@@ -831,12 +833,12 @@ async def _place_poly_maker(
     rec = RestingOrder(
         venue="polymarket",
         order_id=str(order_id),
-        canonical=nfl_ev_trade_key("polymarket", chosen.market_id, chosen.side),
+        canonical=ev_trade_key("polymarket", chosen.market_id, chosen.side, league=cfg.league),
         limit_price=chosen.quote.limit_price,
         size=chosen.quote.size,
         claimed_keys=list(claimed),
         slug_key=poly_slug_lock_key(chosen.meta.slug, chosen.token.outcome),
-        league=NFL_EV_LEAGUE,
+        league=cfg.league,
         matchup=str(chosen.row.get("matchup") or market_label),
         side=chosen.token.outcome,
         usd=chosen.quote.usd,
@@ -925,9 +927,9 @@ def render_ev_maker_results(results: list[EvMakerResult]) -> None:
         )
 
 
-def _group_lock_key(gkey: tuple[str, str, str, str]) -> str:
+def _group_lock_key(gkey: tuple[str, str, str, str], *, league: str = NFL_EV_LEAGUE) -> str:
     date_part, matchup_part, player_part, stat_part = gkey
-    return nfl_ev_player_lock_key(date_part, matchup_part, player_part, stat_part)
+    return ev_player_lock_key(date_part, matchup_part, player_part, stat_part, league=league)
 
 
 def _load_local_locks(cfg: EvMakerConfig) -> set[str]:

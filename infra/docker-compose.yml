@@ -97,7 +97,7 @@ services:
         mode: non-blocking
         max-buffer-size: 4m
 
-  # NBA +EV scan: Discord cards + Convex log only (no buys).
+  # NBA +EV scan: Discord cards, Convex log, and post-only maker buys.
   ev-nba:
     image: ${POLYMAKER_IMAGE:-polymaker:latest}
     container_name: polymaker-ev-nba
@@ -109,6 +109,8 @@ services:
       - scripts/run_nfl_ev_pipeline.py
       - --league
       - nba
+      - --trade
+      - both
       - --min-edge-pct
       - "5"
       - --quiet
@@ -116,6 +118,7 @@ services:
       - /etc/polymaker.env:/app/.env:ro
       - /etc/kalshi_private_key.pem:/etc/kalshi_private_key.pem:ro
       - /opt/polymaker/config:/app/config:ro
+      - /var/lib/polymaker/journal:/app/journal
       - /var/lib/polymaker/logs:/app/logs
       - /var/lib/polymaker/output:/app/data-aggregation/output
       - /var/lib/polymaker/ev:/app/output/ev
